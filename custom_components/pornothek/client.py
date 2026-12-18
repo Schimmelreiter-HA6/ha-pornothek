@@ -191,7 +191,7 @@ class SiteClient:
 
     def _keyed(self, items: list[dict[str, Any]], shop: str) -> list[dict[str, Any]]:
         for it in items:
-            if it.get("id") is not None:
+            if it.get("id") is not None and not it.get("key"):
                 it["key"] = title_key(self.catalog, it["id"])
             it["shop"] = shop
         return items

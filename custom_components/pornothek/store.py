@@ -101,12 +101,14 @@ class Store:
             catalog, _, rest = key.partition("-")
             pid = int(rest) if rest.isdigit() else None
             unresolved = pid is None
+            no_page = catalog == "vod"  # list data is all there is; images still probed
             self._db.execute(
                 "INSERT INTO titles (key, catalog, pid, name, label, medium, actors, director,"
                 " first_seen, details_at, details_site, image_files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (key, catalog, pid, item.get("name"), item.get("label"), item.get("medium"),
                  item.get("actors"), item.get("director"), now,
-                 now if unresolved else None, "unresolved" if unresolved else None,
+                 now if unresolved or no_page else None,
+                 "unresolved" if unresolved else ("list" if no_page else None),
                  0 if unresolved else None),
             )
             return

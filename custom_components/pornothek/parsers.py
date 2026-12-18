@@ -283,7 +283,15 @@ def jd_wishlist(html: str) -> tuple[list[dict[str, Any]], int | None]:
                 total = int(_txt(num).replace(".", ""))
     items = []
     for art in soup.select("article.listing-row[data-listing-row]"):
-        pid = int(art["data-listing-row"])
+        raw = art["data-listing-row"]
+        vod = re.fullmatch(r"vod_\w*?_?(\d+)", raw)
+        if raw.isdigit():
+            pid, key = int(raw), None
+        elif vod:
+            # Stream/download title: own numbering and image server.
+            pid, key = int(vod.group(1)), f"vod-{vod.group(1)}"
+        else:
+            continue
         link = art.select_one("a.listing-row-link")
         facts = [_txt(s) for s in art.select(".listing-row-facts span")]
         cast = _txt(art.select_one(".listing-row-cast"))
@@ -306,6 +314,7 @@ def jd_wishlist(html: str) -> tuple[list[dict[str, Any]], int | None]:
         items.append(
             {
                 "id": pid,
+                **({"key": key} if key else {}),
                 "name": _txt(link) or None,
                 "link": link.get("href") if link else None,
                 "medium": facts[0] if facts else None,

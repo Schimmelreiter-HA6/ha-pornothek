@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pornothek"
 NAME = "Pornothek"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 CONF_SITE = "site"
 CONF_SCAN_HOURS = "scan_hours"
@@ -16,6 +16,8 @@ SITE_OPENEROTIK = "openerotik"
 
 CATALOG_XJ = "xj"  # xjuggler and jeedoo share one catalogue (same product ids)
 CATALOG_OE = "oe"
+CATALOG_VOD = "vod"  # jeedoo stream/download titles (no product page)
+VOD_IMG = "https://vod.jeedoo.com"
 
 # A site is what an account belongs to; a shop is one web address of it.
 SITES = {

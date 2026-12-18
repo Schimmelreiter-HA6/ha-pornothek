@@ -10,7 +10,6 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -34,7 +33,8 @@ from .const import (
 
 
 async def _validate(hass, site: str, username: str, password: str) -> str | None:
-    session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar())
+    # Own short-lived session: Home Assistant's managed sessions must not be closed.
+    session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
     try:
         await SiteClient(session, site, username, password).login()
     except AuthError:

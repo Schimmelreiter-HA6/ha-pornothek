@@ -32,6 +32,16 @@ def own_config_dir(hass, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def flow_session(hass, aioclient_mock):
+    """The config flow opens its own session; route it through the mock."""
+    with patch(
+        "custom_components.pornothek.config_flow.aiohttp.ClientSession",
+        side_effect=lambda **kw: aioclient_mock.create_session(hass.loop),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def no_pause():
     with (
         patch("custom_components.pornothek.coordinator.REQUEST_PAUSE", 0),
@@ -54,6 +64,9 @@ def mock_xj(aioclient_mock, wish2: str | None = None):
                        headers={"Content-Type": "image/jpeg"})
     aioclient_mock.get(re.compile(r"img1\.(xjuggler\.de|jeedoo\.com)/600/1446800\.jpg"), content=JPEG,
                        headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"vod\.jeedoo\.com/600/2858596_1\.jpg"), content=JPEG,
+                       headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"vod\.jeedoo\.com/"), status=404)
     aioclient_mock.get(re.compile(r"img1\.(xjuggler\.de|jeedoo\.com)/"), status=404)
 
 
@@ -136,7 +149,7 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
 
     states = {s.entity_id: s.state for s in hass.states.async_all("sensor")}
     assert states["sensor.xjuggler_tester_wishlist"] == "3", states
-    assert states["sensor.jeedoo_tester_wishlist"] == "4"
+    assert states["sensor.jeedoo_tester_wishlist"] == "5"
     assert states["sensor.jeedoo_tester_ordered"] == "2"
     assert states["sensor.xjuggler_tester_cart"] == "1"
     oe = "sensor.openerotik_tester_example_org_"
@@ -162,6 +175,8 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
     assert by_key["xj-1635325"]["status"] == ["gekauft", "warenkorb", "wunschliste"]
     assert by_key["oe-87714"]["status"] == ["warenkorb", "wunschliste"]
     assert by_key["oe-87714"]["wish_shops"] == ["openerotik.de"]
+    vod = by_key["vod-2858596"]
+    assert vod["status"] == ["wunschliste"] and vod["images"] == 1 and vod["medium"] == "Stream"
     kal = next(x for x in res["items"] if x["name"] == "Porn Kalender 2025")
     assert kal["keys"][0].startswith("oe-x") and kal["status"] == ["gekauft"] and kal["images"] == 0
     assert res["counts"]["cheaper"] >= 2 and res["counts"]["warenkorb"] == 4

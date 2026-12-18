@@ -64,13 +64,16 @@ def test_xj_product():
 
 def test_jd_wishlist():
     items, total = parsers.jd_wishlist(load("jd_wishlist_1.html"))
-    assert total == 4 and len(items) == 3
+    assert total == 5 and len(items) == 3
     five, six, seven = items
     assert five["min_price"] == 24.9 and five["medium"] == "DVD" and five["label"] == "Ep Video"
     assert six["cheaper_by"] == 2.84 and six["sale"] and six["actors"] == "Judith, Eli"
     assert seven["ordered_on"] == "2024-10-26" and seven["added"] == "2026-12-11"
     items, _ = parsers.jd_wishlist(load("jd_wishlist_2.html"))
     assert items[0]["available"] is False and items[0]["min_price"] is None
+    vod = items[1]
+    assert vod["key"] == "vod-2858596" and vod["id"] == 2858596 and vod["medium"] == "Stream"
+    assert vod["min_price"] == 5.4 and vod["link"].startswith("/stream-download/vod_ms_2858596")
     assert parsers.jd_wishlist(load("jd_wishlist_3.html"))[0] == []
     with pytest.raises(parsers.NotLoggedIn):
         parsers.jd_wishlist(load("jd_logged_out.html"))

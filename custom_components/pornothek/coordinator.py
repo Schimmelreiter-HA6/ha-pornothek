@@ -16,6 +16,9 @@ from . import parsers
 from .client import AuthError, SiteClient, SiteError
 from .const import (
     CATALOG_OE,
+    CATALOG_VOD,
+    SITE_JEEDOO,
+    VOD_IMG,
     CONF_SCAN_HOURS,
     CONF_TRANSIT_DAYS,
     DEFAULT_SCAN_HOURS,
@@ -58,7 +61,12 @@ class Hub:
     def _client_for(self, catalog: str) -> SiteClient | None:
         """Client that reads product pages of a catalogue; xjuggler first,
         because it delivers the richer product data."""
-        clients = [c.client for c in self.coordinators.values() if c.client.catalog == catalog]
+        if catalog == CATALOG_VOD:
+            catalog, only = None, SITE_JEEDOO
+        else:
+            only = None
+        clients = [c.client for c in self.coordinators.values()
+                   if c.client.catalog == catalog or c.client.site == only]
         clients.sort(key=lambda c: c.site != SITE_XJUGGLER)
         return clients[0] if clients else None
 
@@ -75,7 +83,10 @@ class Hub:
         try:
             while True:
                 did = 0
-                for catalog in {c.client.catalog for c in self.coordinators.values()}:
+                catalogs = {c.client.catalog for c in self.coordinators.values()}
+                if any(c.client.site == SITE_JEEDOO for c in self.coordinators.values()):
+                    catalogs.add(CATALOG_VOD)
+                for catalog in sorted(catalogs):
                     did += await self._details_batch(catalog)
                     did += await self._images_batch(catalog)
                 if not did:
@@ -109,6 +120,8 @@ class Hub:
 
     def _candidates(self, catalog: str, pid: int, urls: list[str] | None) -> tuple[list[list[str]], bool]:
         """Image URLs to try: known list, or probing by file name."""
+        if catalog == CATALOG_VOD:
+            return [[f"{VOD_IMG}/600/{pid}_{n}.jpg"] for n in range(1, MAX_IMAGES + 1)], True
         if catalog == CATALOG_OE:
             if not urls:
                 return [], False
