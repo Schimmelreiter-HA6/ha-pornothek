@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pornothek"
 NAME = "Pornothek"
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 CONF_SITE = "site"
 CONF_SCAN_HOURS = "scan_hours"

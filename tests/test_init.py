@@ -241,6 +241,42 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
     assert hub.store.cover_path("oe-42548", 1).is_file()
     assert not hub.store.cover_path("oe-42548", 2).exists()
 
+    # Doppelt: bought or ordered and still on a wishlist or in a cart.
+    await ws.send_json({"id": 20, "type": "pornothek/titles", "duplicates": True, "limit": 100})
+    res = (await ws.receive_json())["result"]
+    dups = {k for x in res["items"] for k in x["keys"]}
+    assert {"xj-1816074", "jd-1635325", "xj-1625989"} <= dups
+    assert "xj-2137570" not in dups  # cancelled order only
+    assert res["counts"]["doppelt"] == res["total"]
+    item = next(x for x in res["items"] if "xj-1816074" in x["keys"])
+    assert item["removable"] == [["xjuggler", "xj-1816074"]]
+
+    # Remove from the xjuggler wishlist: JSON answer with Success.
+    aioclient_mock.post(f"{XJ}/", json={"Success": "Entfernt"})
+    await ws.send_json({"id": 21, "type": "pornothek/remove_wish", "title_key": "xj-1816074", "shop": "xjuggler"})
+    assert (await ws.receive_json())["success"]
+    body = [c for c in aioclient_mock.mock_calls if c[0] == "POST" and str(c[1]) == f"{XJ}/"][-1][2]
+    assert "to_wishlist_delete]=true&products_id=1816074" in body and "fromFrontend=true" in body
+    await ws.send_json({"id": 22, "type": "pornothek/titles", "duplicates": True, "limit": 100})
+    res = (await ws.receive_json())["result"]
+    assert "xj-1816074" not in {k for x in res["items"] for k in x["keys"]}
+
+    # jeedoo: no JSON; success is checked on the product page (no active wish button).
+    aioclient_mock.post(f"{JD}/", text="<html></html>")
+    await ws.send_json({"id": 23, "type": "pornothek/remove_wish", "title_key": "jd-1635325", "shop": "jeedoo"})
+    assert (await ws.receive_json())["success"]
+
+    # OpenErotik.com via ajax.php; OpenErotik.de is not supported.
+    aioclient_mock.post(f"{OE}/ajax.php?type=delwish&pID=42548", json={"message": "done"})
+    await ws.send_json({"id": 24, "type": "pornothek/remove_wish", "title_key": "oe-42548", "shop": "openerotik.com"})
+    assert (await ws.receive_json())["success"]
+    await ws.send_json({"id": 25, "type": "pornothek/remove_wish", "title_key": "oe-87714", "shop": "openerotik.de"})
+    assert not (await ws.receive_json())["success"]
+    await ws.send_json({"id": 26, "type": "pornothek/title", "title_key": "oe-87714"})
+    det = (await ws.receive_json())["result"]
+    assert [w["removable"] for w in det["wishlist"]] == [False]
+    await hass.async_block_till_done()
+
     # Second scan: the waiting title got an offer -> event.
     events = []
     hass.bus.async_listen(EVENT_WISHLIST, lambda e: events.append(e.data))
@@ -286,3 +322,12 @@ async def test_parallel_setup_shares_one_hub(hass: HomeAssistant) -> None:
     hubs = await asyncio.gather(_hub(hass), _hub(hass), _hub(hass))
     assert hubs[0] is hubs[1] is hubs[2]
     await hubs[0].async_stop()
+
+
+async def test_remove_needs_admin(hass: HomeAssistant, aioclient_mock, hass_ws_client, hass_read_only_access_token) -> None:
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    ws = await hass_ws_client(hass, hass_read_only_access_token)
+    await ws.send_json({"id": 1, "type": "pornothek/remove_wish", "title_key": "xj-1625989", "shop": "xjuggler"})
+    res = await ws.receive_json()
+    assert not res["success"] and res["error"]["code"] == "unauthorized"

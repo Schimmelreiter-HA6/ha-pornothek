@@ -73,6 +73,8 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
             return False
         if avail == "waiting" and not item["waiting"]:
             return False
+    if msg.get("duplicates") and not item.get("duplicate"):
+        return False
     site = msg.get("site", "all")
     if site != "all" and site not in item["sites"]:
         return False
@@ -99,6 +101,7 @@ SORTS = {
 def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_titles)
     websocket_api.async_register_command(hass, ws_title)
+    websocket_api.async_register_command(hass, ws_remove_wish)
 
 
 @websocket_api.websocket_command(
@@ -110,6 +113,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ),
         vol.Optional("site", default="all"): vol.In(["all", *SITES]),
         vol.Optional("search", default=""): str,
+        vol.Optional("duplicates", default=False): bool,
         vol.Optional("sort", default="date"): vol.In(list(SORTS)),
         vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
         vol.Optional("limit", default=40): vol.All(int, vol.Range(min=1, max=200)),
@@ -123,9 +127,9 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         return
     index = hub.store.index
     # Counts for the filter chips, each ignoring its own filter.
-    base = {**msg, "status": [], "availability": "all"}
+    base = {**msg, "status": [], "availability": "all", "duplicates": False}
     pool = [x for x in index if _match(x, base)]
-    counts = {"all": len(pool)}
+    counts = {"all": len(pool), "doppelt": sum(bool(x.get("duplicate")) for x in pool)}
     for st in STATUSES:
         counts[st] = sum(st in x["status"] for x in pool)
     wish_pool = [x for x in index if _match(x, {**msg, "availability": "all"})
@@ -139,11 +143,40 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     key, reverse = SORTS[msg["sort"]]
     hits.sort(key=key, reverse=reverse)
     page = hits[msg["offset"] : msg["offset"] + msg["limit"]]
-    items = [{**x, "image_urls": _sign(hass, connection, x["id"], x["images"])} for x in page]
+    items = [
+        {**x, "image_urls": _sign(hass, connection, x["id"], x["images"]),
+         "removable": [list(r) for r in x["wish_rows"] if _can_remove(hub, r[0])]}
+        for x in page
+    ]
     connection.send_result(
         msg["id"],
         {"version": hub.store.version, "total": len(hits), "items": items, "counts": counts},
     )
+
+
+def _can_remove(hub, shop: str) -> bool:
+    return any(c.client.can_remove(shop) for c in hub.coordinators.values())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/remove_wish",
+        vol.Required("title_key"): str,
+        vol.Required("shop"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_remove_wish(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    hub = hass.data.get(DOMAIN)
+    if hub is None or not valid_key(msg["title_key"]):
+        connection.send_error(msg["id"], "not_found", "Titel nicht gefunden")
+        return
+    ok = await hub.remove_from_wishlist(msg["title_key"], msg["shop"])
+    if not ok:
+        connection.send_error(msg["id"], "failed", "Der Shop hat das Entfernen nicht bestätigt")
+        return
+    connection.send_result(msg["id"], {"removed": True})
 
 
 def _abs(shop: str | None, link: str | None) -> str | None:
@@ -188,6 +221,8 @@ async def ws_title(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
                 links.setdefault(shop, base + path)
     for row in detail["purchases"]:
         row["invoice_url"] = _abs(row.get("shop"), row.get("invoice_url"))
+    for row in detail["wishlist"]:
+        row["removable"] = _can_remove(hub, row["shop"])
     detail["links"] = links
     entry = hub.store.entry(key)
     detail["id"] = entry["id"] if entry else key

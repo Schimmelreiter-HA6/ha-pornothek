@@ -45,20 +45,28 @@ Anfragen. Beim ersten Mal dauert das bei 1.500 Titeln eine Weile; die Karte zeig
 
    Die Integration liefert die Karte selbst aus; eine Ressource muss nicht eingetragen werden.
    Optionen: `status: wunschliste|bestellt|gekauft` (Vorauswahl), `sort: date|name|price_asc|price_desc|cheaper`,
-   `status: warenkorb` ist ebenfalls möglich; `page_size` (Karten je Nachladen, Standard 40), `image_height` (Bildhöhe in px, Standard 360).
+   `status: warenkorb` und `status: doppelt` sind ebenfalls möglich; `page_size` (Karten je Nachladen, Standard 40), `image_height` (Bildhöhe in px, Standard 360).
 
 **Optionen der Integration:** Abruf alle … Stunden (Standard 6) und wie viele Tage nach dem Versand ein
 Artikel noch als „bestellt“ zählt (Standard 14), danach als „gekauft“.
 
 ## Karte
 
-- Filter **Alle / Wunschliste / Warenkorb / Bestellt / Gekauft**, für die Wunschliste zusätzlich
+- Filter **Alle / Wunschliste / Warenkorb / Bestellt / Gekauft / Doppelt**, für die Wunschliste zusätzlich
   **Zu haben / Günstiger / Ohne Angebot**, dazu Shop, Suche (Titel, Label, Darsteller, Regie) und Sortierung.
 - Jede Karte: Cover mit Blättern (Pfeile, Wischen, Zähler), Titel, Label · Format, Darsteller, Preis,
   Kennzeichen für Wunschliste, Warenkorb, Preisnachlass, Sale, Versand und Kauf – jeweils mit Shop.
 - Klick öffnet das Detailfenster: Bild bis 70 % der Fensterhöhe, alle Angaben, Wunschlisten-Einträge,
   Warenkorb, Bestellungen mit Sendungsverfolgung und Rechnung, Links zu allen Shops.
   Klick aufs Bild zeigt es im Vollbild; ← → blättern, Esc schließt.
+
+## Doppelkäufe vermeiden
+
+**Doppelt** zeigt alle Titel, die schon gekauft oder bestellt sind und trotzdem noch auf einer Wunschliste oder
+in einem Warenkorb stehen – auch über Shop-Grenzen hinweg (gekauft bei jeedoo, gemerkt bei xjuggler).
+Ein Knopf „♥ entfernen · <Shop>“ auf der Karte und im Detailfenster nimmt den Titel nach einer Rückfrage von der
+Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com; nur für Admins). Für OpenErotik.de gibt es einen Link
+zur Wunschliste dort. Erst wenn der Shop das Entfernen bestätigt, verschwindet der Eintrag auch in Home Assistant.
 
 ## Sensoren und Ereignis
 

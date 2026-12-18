@@ -259,6 +259,11 @@ class Store:
             ev["account"] = account
         return events
 
+    def delete_wish(self, shop: str, key: str) -> int:
+        with self._lock, self._db:
+            cur = self._db.execute("DELETE FROM wishlist WHERE shop=? AND title_key=?", (shop, key))
+            return cur.rowcount
+
     def save_cart(self, site: str, account: str, items: list[dict[str, Any]]) -> None:
         now = _now()
         with self._lock, self._db:
@@ -359,6 +364,7 @@ class Store:
                 "status": sorted(status),
                 "sites": sorted({x["site"] for x in w + c + b}),
                 "wish_shops": sorted({x["shop"] for x in w}),
+                "wish_rows": sorted({(x["shop"], x["title_key"]) for x in w}),
                 "cart_shops": sorted({x["shop"] for x in c}),
                 "buy_shops": sorted({x["shop"] for x in b if x["shop"]}),
                 "available": any(x["available"] for x in w),
@@ -378,6 +384,9 @@ class Store:
                 "date": max(dates) if dates else (t.get("first_seen") or ""),
                 "images": t.get("image_files") or 0,
             }
+            entry["duplicate"] = bool(
+                status & {STATUS_BOUGHT, STATUS_ORDERED} and status & {STATUS_WISH, STATUS_CART}
+            )
             index.append(entry)
             for k in keys:
                 by_key[k] = entry

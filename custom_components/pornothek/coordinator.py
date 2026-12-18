@@ -58,6 +58,22 @@ class Hub:
         await self.run(self.store.rebuild_index, self.transit_days)
         self.hass.bus.async_fire(EVENT_UPDATED, {"version": self.store.version})
 
+    async def remove_from_wishlist(self, key: str, shop: str) -> bool:
+        """Remove a title from one shop's wishlist and from the store."""
+        coord = next((c for c in self.coordinators.values() if shop in c.client.shops), None)
+        if coord is None or not coord.client.can_remove(shop):
+            return False
+        try:
+            ok = await coord.client.remove_from_wishlist(key, shop)
+        except (SiteError, AuthError) as err:
+            _LOGGER.warning("Removing %s from the %s wishlist failed: %s", key, shop, err)
+            return False
+        if ok:
+            await self.run(self.store.delete_wish, shop, key)
+            await self.rebuild()
+            self.hass.async_create_task(coord.async_request_refresh())
+        return ok
+
     def _client_for(self, catalog: str) -> SiteClient | None:
         """Client that reads product pages of a catalogue; xjuggler first,
         because it delivers the richer product data."""

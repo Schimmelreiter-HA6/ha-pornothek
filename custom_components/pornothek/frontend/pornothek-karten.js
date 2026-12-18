@@ -1,8 +1,9 @@
 /* pornothek-karten – cover cards for wishlists, orders and bought titles. */
-const VERSION = "0.3.1";
+const VERSION = "0.4.0";
 const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de" };
 const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik" };
-const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft" };
+const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt" };
+const OE_DE_WISHLIST = "https://shop.openerotik.de/wishlist.php";
 const SORTS = [
   ["date", "Neueste zuerst"],
   ["name", "Titel A–Z"],
@@ -56,6 +57,11 @@ input { width:100%; box-sizing:border-box; }
 .b.buy { background:rgba(76,175,80,.22); }
 .b.down { background:rgba(76,175,80,.35); font-weight:600; }
 .b.sale { background:rgba(244,67,54,.3); font-weight:600; }
+.b.dup { background:rgba(244,67,54,.55); font-weight:600; }
+.rm { font:inherit; font-size:12px; border:1px solid rgba(244,67,54,.6); color:var(--primary-text-color); background:transparent; border-radius:10px; padding:3px 9px; cursor:pointer; }
+.rm:hover { background:rgba(244,67,54,.2); }
+.rm[disabled] { opacity:.5; cursor:wait; }
+.actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; }
 .price { font-size:14px; }
 .more { display:block; margin:14px auto; }
 .more[hidden] { display:none; }
@@ -173,7 +179,8 @@ class PornothekKarten extends HTMLElement {
     const f = this._f;
     return this._hass.connection.sendMessagePromise({
       type: "pornothek/titles",
-      status: f.status ? [f.status] : [],
+      status: f.status && f.status !== "doppelt" ? [f.status] : [],
+      duplicates: f.status === "doppelt",
       availability: f.availability,
       site: f.site,
       search: f.search,
@@ -238,7 +245,8 @@ class PornothekKarten extends HTMLElement {
       chip("status", "wunschliste", "Wunschliste", c.wunschliste) +
       chip("status", "warenkorb", "Warenkorb", c.warenkorb) +
       chip("status", "bestellt", "Bestellt", c.bestellt) +
-      chip("status", "gekauft", "Gekauft", c.gekauft);
+      chip("status", "gekauft", "Gekauft", c.gekauft) +
+      chip("status", "doppelt", "Doppelt", c.doppelt);
     const showAvail = ["", "wunschliste"].includes(this._f.status);
     const av = r.getElementById("avail");
     av.parentElement.hidden = !showAvail;
@@ -291,6 +299,7 @@ class PornothekKarten extends HTMLElement {
 
   _badges(it) {
     const out = [];
+    if (it.duplicate) out.push(`<span class="b dup">Doppelt</span>`);
     if (it.status.includes("wunschliste")) {
       out.push(`<span class="b wish">♥ ${esc(shops(it.wish_shops))}</span>`);
       if (it.cheaper_by && it.available) out.push(`<span class="b down">−${eur(it.cheaper_by)}</span>`);
@@ -328,12 +337,35 @@ class PornothekKarten extends HTMLElement {
         ${it.actors ? `<div class="meta">${esc(it.actors)}</div>` : ""}
         ${price ? `<div class="price">${price}</div>` : ""}
         <div class="badges">${this._badges(it)}</div>
+        ${it.duplicate && (it.removable || []).length ? `<div class="actions">${it.removable.map(([shop, key]) =>
+          `<button class="rm" data-shop="${esc(shop)}" data-key="${esc(key)}">♥ entfernen · ${esc(SHOP_NAMES[shop] || shop)}</button>`).join("")}</div>` : ""}
       </div>`;
     const pics = el.querySelector(".pics");
     if (it.image_urls.length) this._slideshow(pics, it.image_urls, el.querySelector(".count"));
     else pics.innerHTML = `<div class="nopic">${esc(it.medium || "")}<br>Cover wird noch geladen</div>`;
+    el.querySelectorAll(".rm").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._remove(it.name, b.dataset.key, b.dataset.shop, b);
+      })
+    );
     el.addEventListener("click", () => this._open(it.id));
     return el;
+  }
+
+  async _remove(name, key, shop, btn) {
+    const where = SHOP_NAMES[shop] || shop;
+    if (!window.confirm(`„${name}“ von der Wunschliste bei ${where} entfernen?`)) return false;
+    btn.disabled = true;
+    try {
+      await this._hass.connection.sendMessagePromise({ type: "pornothek/remove_wish", title_key: key, shop });
+      this._reload(true);
+      return true;
+    } catch (err) {
+      btn.disabled = false;
+      window.alert(`Entfernen bei ${where} hat nicht geklappt: ${err.message || err.code || err}`);
+      return false;
+    }
   }
 
   async _open(id) {
@@ -353,7 +385,10 @@ class PornothekKarten extends HTMLElement {
         ${w.available ? `ab <b>${eur(w.min_price)}</b>${w.price_new ? ` · neu ${eur(w.price_new)}` : ""}${w.price_used ? ` · gebraucht ${eur(w.price_used)}` : ""}` : "Zurzeit kein Angebot"}
         ${w.cheaper_by && w.available ? ` · <b>${eur(w.cheaper_by)} günstiger</b>` : ""}
         ${w.wish_price ? ` · Wunschpreis ${eur(w.wish_price)}` : ""}
-        ${w.ordered_on ? `<br>Schon bestellt am ${day(w.ordered_on)}` : ""}</div>`).join("");
+        ${w.ordered_on ? `<br>Schon bestellt am ${day(w.ordered_on)}` : ""}
+        <div class="actions">${w.removable
+          ? `<button class="rm" data-shop="${esc(w.shop)}" data-key="${esc(w.title_key)}">Von dieser Wunschliste entfernen</button>`
+          : w.shop === "openerotik.de" ? `<a href="${OE_DE_WISHLIST}" target="_blank" rel="noopener">Auf OpenErotik.de entfernen</a>` : ""}</div></div>`).join("");
     const cart = d.cart.map((c) => `<div class="row"><b>${esc(SHOP_NAMES[c.shop] || c.shop)}</b> · ${c.qty > 1 ? c.qty + " × " : ""}${eur(c.price)}</div>`).join("");
     const buys = d.purchases.map((p) => `<div class="row"><b>${esc(SHOP_NAMES[p.shop] || SITE_NAMES[p.site] || p.site)}</b> · Bestellung ${esc(p.order_no)} vom ${day(p.order_date)}
         ${p.invoice_url ? ` · <a href="${esc(p.invoice_url)}" target="_blank" rel="noopener">Rechnung</a>` : ""}<br>
@@ -408,6 +443,14 @@ class PornothekKarten extends HTMLElement {
     document.addEventListener("keydown", onKey);
     ov.querySelector(".x").addEventListener("click", close);
     ov.querySelector(".dlg").addEventListener("click", (e) => { if (e.target.classList.contains("dlg")) close(); });
+    ov.querySelectorAll(".win .rm").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (await this._remove(d.name, btn.dataset.key, btn.dataset.shop, btn)) {
+          close();
+          this._open(id);
+        }
+      })
+    );
     const big = ov.querySelector(".big");
     if (big) show = this._slideshow(big, d.image_urls, ov.querySelector(".win > .count"), (i) => full(i));
   }

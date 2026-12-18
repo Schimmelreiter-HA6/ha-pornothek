@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from typing import Any
@@ -314,6 +315,63 @@ class SiteClient:
             details = await self._page(f"/product_info.php?products_id={pid}", parsers.oe_product)
             details["images"] = [urljoin(self.base + "/", u) for u in details.get("images") or []]
             return details
+
+    # ------------------------------------------------------------- actions
+    def can_remove(self, shop: str) -> bool:
+        """Shops whose wishlist entries can be removed from Home Assistant.
+        openerotik.de: its old layout was not analysed, the card links there."""
+        return shop in self.shops and shop != "openerotik.de"
+
+    async def remove_from_wishlist(self, key: str, shop: str) -> bool:
+        """Remove one title from the wishlist of `shop`. True on success."""
+        catalog, _, raw = key.partition("-")
+        if not raw.isdigit() or not self.can_remove(shop):
+            return False
+        async with self._lock:
+            if shop not in self._logged_in:
+                await self.login(shop)
+            if self.site == SITE_OPENEROTIK:
+                url = self._url(f"/ajax.php?type=delwish&pID={raw}", shop)
+                data = await self._post_json(url, None)
+                return isinstance(data, dict) and data.get("message") == "done"
+            if catalog == "vod":
+                body = f"member[downloads][del_watchlist]=true&vod_id={raw}&quiet=1&ajax_request=true"
+            else:
+                body = f"member[allgemein][to_wishlist_delete]=true&products_id={raw}&quiet=1&ajax_request=true"
+            if self.site == SITE_XJUGGLER:
+                data = await self._post_json(self._url("/", shop), body + "&fromFrontend=true")
+                return isinstance(data, dict) and bool(data.get("Removed") or data.get("Success"))
+            await self._post_json(self._url("/", shop), body)
+            if catalog == "vod":
+                return True  # no product page to check; the next scan confirms it
+            html = await self._get(self._url(f"/product/{raw}/", shop))
+            return not re.search(
+                rf'data-wish-id="{raw}"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-wish-id="{raw}"',
+                html,
+            )
+
+    async def _post_json(self, url: str, body: str | None) -> Any:
+        try:
+            async with self.session.post(
+                url,
+                data=body,
+                headers={
+                    **HEADERS,
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                },
+                timeout=aiohttp.ClientTimeout(total=60),
+            ) as resp:
+                if resp.status >= 400:
+                    raise SiteError(f"{url}: HTTP {resp.status}")
+                raw = await resp.read()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise SiteError(f"{url}: {err}") from err
+        try:
+            return json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            return raw.decode("utf-8", errors="replace")
 
     async def image(self, url: str) -> bytes | None:
         """Download one image; None when it does not exist."""
