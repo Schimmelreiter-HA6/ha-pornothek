@@ -65,8 +65,7 @@ Artikel noch als „bestellt“ zählt (Standard 14), danach als „gekauft“.
 **Doppelt** zeigt alle Titel, die schon gekauft oder bestellt sind und trotzdem noch auf einer Wunschliste oder
 in einem Warenkorb stehen – auch über Shop-Grenzen hinweg (gekauft bei jeedoo, gemerkt bei xjuggler).
 Ein Knopf „♥ entfernen · <Shop>“ auf der Karte und im Detailfenster nimmt den Titel nach einer Rückfrage von der
-Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com; nur für Admins). Für OpenErotik.de gibt es einen Link
-zur Wunschliste dort. Erst wenn der Shop das Entfernen bestätigt, verschwindet der Eintrag auch in Home Assistant.
+Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com und .de; nur für Admins). Erst wenn der Shop das Entfernen bestätigt, verschwindet der Eintrag auch in Home Assistant.
 
 ## Sensoren und Ereignis
 

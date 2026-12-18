@@ -270,11 +270,16 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
     aioclient_mock.post(f"{OE}/ajax.php?type=delwish&pID=42548", json={"message": "done"})
     await ws.send_json({"id": 24, "type": "pornothek/remove_wish", "title_key": "oe-42548", "shop": "openerotik.com"})
     assert (await ws.receive_json())["success"]
+    # OpenErotik.de: plain link; the answer must no longer list the title.
+    aioclient_mock.get(f"{OED}/wishlist.php?delwish=87714", content=fxb("oe_com_cart.html"),
+                       headers={"Content-Type": "text/html; charset=iso-8859-1"})
     await ws.send_json({"id": 25, "type": "pornothek/remove_wish", "title_key": "oe-87714", "shop": "openerotik.de"})
-    assert not (await ws.receive_json())["success"]
+    assert (await ws.receive_json())["success"]
+    assert any(str(c[1]).endswith("wishlist.php?delwish=87714") for c in aioclient_mock.mock_calls)
     await ws.send_json({"id": 26, "type": "pornothek/title", "title_key": "oe-87714"})
     det = (await ws.receive_json())["result"]
-    assert [w["removable"] for w in det["wishlist"]] == [False]
+    # The follow-up scan of the (mocked, unchanged) wishlist lists it again.
+    assert [w["removable"] for w in det["wishlist"]] == [True]
     await hass.async_block_till_done()
 
     # Second scan: the waiting title got an offer -> event.

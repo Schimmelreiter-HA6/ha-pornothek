@@ -318,9 +318,8 @@ class SiteClient:
 
     # ------------------------------------------------------------- actions
     def can_remove(self, shop: str) -> bool:
-        """Shops whose wishlist entries can be removed from Home Assistant.
-        openerotik.de: its old layout was not analysed, the card links there."""
-        return shop in self.shops and shop != "openerotik.de"
+        """Shops whose wishlist entries can be removed from Home Assistant."""
+        return shop in self.shops
 
     async def remove_from_wishlist(self, key: str, shop: str) -> bool:
         """Remove one title from the wishlist of `shop`. True on success."""
@@ -330,6 +329,10 @@ class SiteClient:
         async with self._lock:
             if shop not in self._logged_in:
                 await self.login(shop)
+            if shop == "openerotik.de":
+                # Old layout: a plain link; the answer is the wishlist without the title.
+                html = await self._get(self._url(f"/wishlist.php?delwish={raw}", shop))
+                return parsers.oe_logged_in(html) and f"delwish={raw}" not in html
             if self.site == SITE_OPENEROTIK:
                 url = self._url(f"/ajax.php?type=delwish&pID={raw}", shop)
                 data = await self._post_json(url, None)
