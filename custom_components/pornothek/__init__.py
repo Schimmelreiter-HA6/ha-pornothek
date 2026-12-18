@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -38,12 +39,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def _hub(hass: HomeAssistant) -> Hub:
-    hub = hass.data.get(DOMAIN)
-    if hub is None:
-        base = Path(hass.config.path(DATA_DIR))
-        store = await hass.async_add_executor_job(Store, base)
-        hub = Hub(hass, store)
-        hass.data[DOMAIN] = hub
+    """The one shared hub. Entries are set up in parallel, so creating it is
+    guarded by a lock; otherwise each entry could get a hub of its own and the
+    card would read an index that the background downloads never update."""
+    lock = hass.data.setdefault(f"{DOMAIN}_lock", asyncio.Lock())
+    async with lock:
+        hub = hass.data.get(DOMAIN)
+        if hub is None:
+            base = Path(hass.config.path(DATA_DIR))
+            store = await hass.async_add_executor_job(Store, base)
+            hub = Hub(hass, store)
+            hass.data[DOMAIN] = hub
     return hub
 
 

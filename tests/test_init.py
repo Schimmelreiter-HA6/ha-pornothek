@@ -275,3 +275,14 @@ async def test_card_served(hass: HomeAssistant, aioclient_mock, hass_client) -> 
     client = await hass_client()
     resp = await client.get("/pornothek/pornothek-karten.js")
     assert resp.status == 200 and "pornothek-karten" in await resp.text()
+
+
+async def test_parallel_setup_shares_one_hub(hass: HomeAssistant) -> None:
+    """Entries start in parallel; they must all get the same hub."""
+    import asyncio
+
+    from custom_components.pornothek import _hub
+
+    hubs = await asyncio.gather(_hub(hass), _hub(hass), _hub(hass))
+    assert hubs[0] is hubs[1] is hubs[2]
+    await hubs[0].async_stop()
