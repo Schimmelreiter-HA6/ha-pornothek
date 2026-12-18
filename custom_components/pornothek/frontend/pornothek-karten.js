@@ -1,0 +1,425 @@
+/* pornothek-karten – cover cards for wishlists, orders and bought titles. */
+const VERSION = "0.2.0";
+const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de" };
+const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik" };
+const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft" };
+const SORTS = [
+  ["date", "Neueste zuerst"],
+  ["name", "Titel A–Z"],
+  ["price_asc", "Preis aufsteigend"],
+  ["price_desc", "Preis absteigend"],
+  ["cheaper", "Am meisten gesunken"],
+];
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const eur = (v) => (v == null ? "" : v.toLocaleString("de-DE", { style: "currency", currency: "EUR" }));
+const day = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso.length === 10 ? iso + "T12:00:00" : iso);
+  return isNaN(d) ? esc(iso) : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+};
+const shops = (list) => list.map((s) => SHOP_NAMES[s] || s).join(", ");
+
+const STYLE = `
+:host { display:block; --pt-img-h: 360px; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 12px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color);
+  border-radius:16px; padding:5px 12px; font:inherit; font-size:14px; cursor:pointer; white-space:nowrap; }
+.chip.on { background:var(--primary-color); border-color:var(--primary-color); color:var(--text-primary-color, #fff); }
+.chip .n { opacity:.7; margin-left:4px; font-variant-numeric:tabular-nums; }
+.grow { flex:1 1 200px; }
+input, select { font:inherit; font-size:14px; padding:6px 10px; border-radius:8px; border:1px solid var(--divider-color);
+  background:var(--card-background-color); color:var(--primary-text-color); }
+input { width:100%; box-sizing:border-box; }
+.info { color:var(--secondary-text-color); font-size:13px; margin:0 0 10px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:12px; }
+.card { background:var(--card-background-color); border-radius:var(--ha-card-border-radius, 12px);
+  box-shadow:var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.25)); border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color, var(--divider-color));
+  overflow:hidden; display:flex; flex-direction:column; cursor:pointer; }
+.pics { position:relative; height:var(--pt-img-h); background:rgba(127,127,127,.12); display:flex; align-items:center; justify-content:center; }
+.pics img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
+.nopic { color:var(--secondary-text-color); font-size:13px; padding:12px; text-align:center; }
+.arrow { position:absolute; top:50%; transform:translateY(-50%); width:34px; height:34px; border-radius:50%; border:0;
+  background:rgba(0,0,0,.45); color:#fff; font-size:20px; line-height:34px; cursor:pointer; padding:0; }
+.arrow.l { left:6px; } .arrow.r { right:6px; }
+.count { text-align:center; font-size:12px; color:var(--secondary-text-color); padding:4px 0 0; min-height:16px; }
+.body { padding:8px 14px 14px; display:flex; flex-direction:column; gap:5px; }
+.name { font-weight:600; font-size:15px; line-height:1.3; }
+.meta { color:var(--secondary-text-color); font-size:13px; }
+.badges { display:flex; flex-wrap:wrap; gap:5px; }
+.b { font-size:12px; border-radius:10px; padding:2px 8px; background:rgba(127,127,127,.18); white-space:nowrap; }
+.b.wish { background:rgba(233,30,99,.18); }
+.b.ord { background:rgba(255,152,0,.22); }
+.b.cart { background:rgba(33,150,243,.25); }
+.b.buy { background:rgba(76,175,80,.22); }
+.b.down { background:rgba(76,175,80,.35); font-weight:600; }
+.b.sale { background:rgba(244,67,54,.3); font-weight:600; }
+.price { font-size:14px; }
+.more { display:block; margin:14px auto; }
+.more[hidden] { display:none; }
+.sentinel { height:1px; }
+/* dialog */
+.dlg { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:9; display:flex; align-items:flex-start; justify-content:center; overflow:auto; }
+.win { background:var(--card-background-color); color:var(--primary-text-color); width:min(1100px, 96vw); margin:2vh 0; border-radius:12px; padding:16px 20px 22px; box-sizing:border-box; }
+.head { display:flex; gap:12px; align-items:flex-start; }
+.head h2 { margin:0; font-size:22px; flex:1; }
+.x { border:0; background:none; color:var(--primary-text-color); font-size:26px; cursor:pointer; line-height:1; }
+.big { position:relative; height:70vh; margin:12px 0 0; display:flex; align-items:center; justify-content:center; background:rgba(127,127,127,.1); border-radius:8px; }
+.big img { max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; }
+.col { max-width:760px; margin:0 auto; }
+table { border-collapse:collapse; width:100%; font-size:14px; margin:6px 0 4px; }
+td { padding:5px 8px 5px 0; vertical-align:top; border-bottom:1px solid var(--divider-color); }
+td:first-child { color:var(--secondary-text-color); width:9.5em; }
+h3 { margin:18px 0 6px; font-size:16px; }
+.row { padding:8px 0; border-bottom:1px solid var(--divider-color); font-size:14px; line-height:1.45; }
+.row:last-child { border-bottom:0; }
+a { color:var(--primary-color); }
+.links { display:flex; flex-wrap:wrap; gap:14px; margin-top:16px; }
+.text { white-space:pre-line; font-size:14px; margin:8px 0; }
+.full { position:fixed; inset:0; background:#000; z-index:10; display:flex; align-items:center; justify-content:center; }
+.full img { max-width:100vw; max-height:100vh; object-fit:contain; cursor:zoom-out; }
+`;
+
+class PornothekKarten extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._f = { status: "", availability: "all", site: "all", search: "", sort: "date" };
+    this._items = [];
+    this._total = 0;
+    this._counts = {};
+    this._busy = false;
+    this._ready = false;
+    this._seq = 0;
+  }
+
+  setConfig(config) {
+    this._config = { page_size: 40, image_height: 360, ...config };
+    if (config.status) this._f.status = config.status;
+    if (config.sort) this._f.sort = config.sort;
+    this.style.setProperty("--pt-img-h", `${this._config.image_height}px`);
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) {
+      this._build();
+      this._reload();
+      hass.connection
+        .subscribeEvents(() => this._reload(true), "pornothek_updated")
+        .then((unsub) => (this._unsub = unsub))
+        .catch(() => {});
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._unsub) this._unsub();
+    this._unsub = null;
+    this._hass = null; // re-subscribe when attached again
+    if (this._io) this._io.disconnect();
+  }
+
+  _build() {
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>${STYLE}</style>
+      <div class="bar"><div class="chips" id="status"></div></div>
+      <div class="bar"><div class="chips" id="avail"></div></div>
+      <div class="bar">
+        <div class="grow"><input id="search" type="search" placeholder="Titel, Label, Darsteller suchen"></div>
+        <select id="site"><option value="all">Alle Shops</option>${Object.entries(SITE_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+        <select id="sort">${SORTS.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      </div>
+      <p class="info" id="info"></p>
+      <div class="grid" id="grid"></div>
+      <div class="sentinel" id="sentinel"></div>
+      <button class="chip more" id="more" hidden>Weitere laden</button>
+      <div id="overlay"></div>`;
+    const $ = (id) => root.getElementById(id);
+    $("site").value = this._f.site;
+    $("sort").value = this._f.sort;
+    let timer;
+    $("search").addEventListener("input", (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => this._set({ search: e.target.value }), 300);
+    });
+    $("site").addEventListener("change", (e) => this._set({ site: e.target.value }));
+    $("sort").addEventListener("change", (e) => this._set({ sort: e.target.value }));
+    $("more").addEventListener("click", () => this._load());
+    this._io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) this._load();
+    }, { rootMargin: "600px" });
+    this._io.observe($("sentinel"));
+    this._ready = true;
+  }
+
+  _set(change) {
+    Object.assign(this._f, change);
+    if (change.status !== undefined && !["", "wunschliste"].includes(change.status)) this._f.availability = "all";
+    this._reload();
+  }
+
+  _query(offset, limit) {
+    const f = this._f;
+    return this._hass.connection.sendMessagePromise({
+      type: "pornothek/titles",
+      status: f.status ? [f.status] : [],
+      availability: f.availability,
+      site: f.site,
+      search: f.search,
+      sort: f.sort,
+      offset,
+      limit,
+    });
+  }
+
+  async _reload(keep = false) {
+    if (!this._hass || !this._ready) return;
+    const seq = ++this._seq;
+    const limit = keep ? Math.max(this._items.length, this._config.page_size) : this._config.page_size;
+    try {
+      const res = await this._query(0, Math.min(limit, 200));
+      if (seq !== this._seq) return;
+      this._items = res.items;
+      this._total = res.total;
+      this._counts = res.counts;
+      this._renderBars();
+      const grid = this.shadowRoot.getElementById("grid");
+      grid.innerHTML = "";
+      res.items.forEach((it) => grid.appendChild(this._card(it)));
+      this._after();
+    } catch (err) {
+      this.shadowRoot.getElementById("info").textContent = `Fehler: ${err.message || err.code || err}`;
+    }
+  }
+
+  async _load() {
+    if (this._busy || !this._hass || this._items.length >= this._total) return;
+    this._busy = true;
+    const seq = this._seq;
+    try {
+      const res = await this._query(this._items.length, this._config.page_size);
+      if (seq !== this._seq) return;
+      const grid = this.shadowRoot.getElementById("grid");
+      res.items.forEach((it) => grid.appendChild(this._card(it)));
+      this._items = this._items.concat(res.items);
+      this._total = res.total;
+      this._after();
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  _after() {
+    const r = this.shadowRoot;
+    r.getElementById("info").textContent = this._total
+      ? `${this._total} Titel${this._items.length < this._total ? ` · ${this._items.length} angezeigt` : ""}`
+      : "Keine Titel gefunden.";
+    r.getElementById("more").hidden = this._items.length >= this._total;
+  }
+
+  _renderBars() {
+    const r = this.shadowRoot;
+    const c = this._counts || {};
+    const chip = (group, val, label, n) =>
+      `<button class="chip ${this._f[group] === val ? "on" : ""}" data-g="${group}" data-v="${val}">${label}<span class="n">${n ?? ""}</span></button>`;
+    r.getElementById("status").innerHTML =
+      chip("status", "", "Alle", c.all) +
+      chip("status", "wunschliste", "Wunschliste", c.wunschliste) +
+      chip("status", "warenkorb", "Warenkorb", c.warenkorb) +
+      chip("status", "bestellt", "Bestellt", c.bestellt) +
+      chip("status", "gekauft", "Gekauft", c.gekauft);
+    const showAvail = ["", "wunschliste"].includes(this._f.status);
+    const av = r.getElementById("avail");
+    av.parentElement.hidden = !showAvail;
+    av.innerHTML = showAvail
+      ? chip("availability", "all", this._f.status ? "Alle" : "Wunschliste: alle", c.wish_all) +
+        chip("availability", "available", "Zu haben", c.available) +
+        chip("availability", "cheaper", "Günstiger", c.cheaper) +
+        chip("availability", "waiting", "Ohne Angebot", c.waiting)
+      : "";
+    r.querySelectorAll(".chip[data-g]").forEach((b) =>
+      b.addEventListener("click", () => this._set({ [b.dataset.g]: b.dataset.v }))
+    );
+  }
+
+  _slideshow(box, urls, counter, onClick) {
+    let i = 0;
+    const show = () => {
+      box.querySelector("img").src = urls[i];
+      if (counter) counter.textContent = urls.length > 1 ? `${i + 1} / ${urls.length}` : "";
+    };
+    box.innerHTML = `<img alt="" loading="lazy">`;
+    if (urls.length > 1) {
+      for (const [cls, step, sym] of [["l", -1, "‹"], ["r", 1, "›"]]) {
+        const b = document.createElement("button");
+        b.className = `arrow ${cls}`;
+        b.textContent = sym;
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          i = (i + step + urls.length) % urls.length;
+          show();
+        });
+        box.appendChild(b);
+      }
+      let x0 = null;
+      box.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+      box.addEventListener("touchend", (e) => {
+        if (x0 === null) return;
+        const dx = e.changedTouches[0].clientX - x0;
+        x0 = null;
+        if (Math.abs(dx) > 40) {
+          i = (i + (dx < 0 ? 1 : -1) + urls.length) % urls.length;
+          show();
+        }
+      });
+    }
+    if (onClick) box.querySelector("img").addEventListener("click", (e) => { e.stopPropagation(); onClick(i); });
+    show();
+    return { get index() { return i; }, go(n) { i = (n + urls.length) % urls.length; show(); } };
+  }
+
+  _badges(it) {
+    const out = [];
+    if (it.status.includes("wunschliste")) {
+      out.push(`<span class="b wish">♥ ${esc(shops(it.wish_shops))}</span>`);
+      if (it.cheaper_by && it.available) out.push(`<span class="b down">−${eur(it.cheaper_by)}</span>`);
+      if (it.sale && it.available) out.push(`<span class="b sale">Sale</span>`);
+    }
+    if (it.status.includes("warenkorb")) out.push(`<span class="b cart">Warenkorb${it.cart_shops.length ? " · " + esc(shops(it.cart_shops)) : ""}</span>`);
+    if (it.status.includes("bestellt")) {
+      const t = it.in_transit.find((x) => x.shipped_on);
+      out.push(
+        t
+          ? `<span class="b ord">Versendet ${day(t.shipped_on)}${t.carrier ? " · " + esc(t.carrier) : ""}</span>`
+          : `<span class="b ord">Bestellt</span>`
+      );
+    }
+    if (it.status.includes("gekauft")) out.push(`<span class="b buy">Gekauft ${day(it.bought_on)}${it.buy_shops.length ? " · " + esc(shops(it.buy_shops)) : ""}</span>`);
+    else if (it.ordered_on && !it.status.includes("bestellt")) out.push(`<span class="b buy">Schon bestellt ${day(it.ordered_on)}</span>`);
+    return out.join("");
+  }
+
+  _card(it) {
+    const el = document.createElement("div");
+    el.className = "card";
+    const price = it.status.includes("wunschliste")
+      ? it.available
+        ? `ab ${eur(it.min_price)}`
+        : "Zurzeit kein Angebot"
+      : it.status.includes("warenkorb") && it.cart_price
+        ? eur(it.cart_price)
+        : "";
+    el.innerHTML = `
+      <div class="pics"></div><div class="count"></div>
+      <div class="body">
+        <div class="name">${esc(it.name)}</div>
+        <div class="meta">${esc([it.label, it.medium].filter(Boolean).join(" · "))}</div>
+        ${it.actors ? `<div class="meta">${esc(it.actors)}</div>` : ""}
+        ${price ? `<div class="price">${price}</div>` : ""}
+        <div class="badges">${this._badges(it)}</div>
+      </div>`;
+    const pics = el.querySelector(".pics");
+    if (it.image_urls.length) this._slideshow(pics, it.image_urls, el.querySelector(".count"));
+    else pics.innerHTML = `<div class="nopic">${esc(it.medium || "")}<br>Cover wird noch geladen</div>`;
+    el.addEventListener("click", () => this._open(it.id));
+    return el;
+  }
+
+  async _open(id) {
+    let d;
+    try {
+      d = await this._hass.connection.sendMessagePromise({ type: "pornothek/title", title_key: id });
+    } catch (err) {
+      return;
+    }
+    const ov = this.shadowRoot.getElementById("overlay");
+    const facts = [
+      ["Label", d.label], ["Format", d.medium], ["Darsteller", d.actors], ["Regie", d.director],
+      ["Laufzeit", d.runtime], ["Erschienen", d.release && /^\d{4}-\d{2}-\d{2}$/.test(d.release) ? day(d.release) : d.release],
+      ["Genre", d.genre], ["Sprache", d.language], ["Land", d.country], ["EAN", d.ean],
+    ].filter(([, v]) => v);
+    const wish = d.wishlist.map((w) => `<div class="row"><b>${esc(SHOP_NAMES[w.shop] || w.shop)}</b> · gemerkt ${day(w.added)}<br>
+        ${w.available ? `ab <b>${eur(w.min_price)}</b>${w.price_new ? ` · neu ${eur(w.price_new)}` : ""}${w.price_used ? ` · gebraucht ${eur(w.price_used)}` : ""}` : "Zurzeit kein Angebot"}
+        ${w.cheaper_by && w.available ? ` · <b>${eur(w.cheaper_by)} günstiger</b>` : ""}
+        ${w.wish_price ? ` · Wunschpreis ${eur(w.wish_price)}` : ""}
+        ${w.ordered_on ? `<br>Schon bestellt am ${day(w.ordered_on)}` : ""}</div>`).join("");
+    const cart = d.cart.map((c) => `<div class="row"><b>${esc(SHOP_NAMES[c.shop] || c.shop)}</b> · ${c.qty > 1 ? c.qty + " × " : ""}${eur(c.price)}</div>`).join("");
+    const buys = d.purchases.map((p) => `<div class="row"><b>${esc(SHOP_NAMES[p.shop] || SITE_NAMES[p.site] || p.site)}</b> · Bestellung ${esc(p.order_no)} vom ${day(p.order_date)}
+        ${p.invoice_url ? ` · <a href="${esc(p.invoice_url)}" target="_blank" rel="noopener">Rechnung</a>` : ""}<br>
+        ${p.qty > 1 ? p.qty + " × " : ""}${eur(p.price)}${p.condition ? " · " + esc(p.condition) : ""}${p.seller ? " · " + esc(p.seller) : ""}<br>
+        ${p.cancelled ? "Storniert" : p.shipped ? `Versendet${p.shipped_on ? " am " + day(p.shipped_on) : ""}${p.carrier ? " · " + esc(p.carrier) : ""}` : esc(p.status || "Offen")}
+        ${p.tracking ? ` · ${p.tracking_url ? `<a href="${esc(p.tracking_url)}" target="_blank" rel="noopener">${esc(p.tracking)}</a>` : esc(p.tracking)}` : ""}</div>`).join("");
+    ov.innerHTML = `<div class="dlg"><div class="win">
+        <div class="head"><h2>${esc(d.name || "#" + d.id)}</h2><button class="x" title="Schließen">×</button></div>
+        ${d.image_urls.length ? `<div class="big"></div><div class="count"></div>` : ""}
+        <div class="col">
+          ${facts.length ? `<table>${facts.map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join("")}</table>` : ""}
+          ${d.text ? `<div class="text">${esc(d.text)}</div>` : ""}
+          ${wish ? `<h3>Wunschliste</h3>${wish}` : ""}
+          ${cart ? `<h3>Warenkorb</h3>${cart}` : ""}
+          ${buys ? `<h3>Bestellungen</h3>${buys}` : ""}
+          <div class="links">${Object.entries(d.links).map(([s, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">Auf ${esc(SHOP_NAMES[s] || s)} ansehen</a>`).join("")}</div>
+        </div></div></div>`;
+    const close = () => {
+      ov.innerHTML = "";
+      document.removeEventListener("keydown", onKey);
+    };
+    let show = null;
+    const full = (start) => {
+      const fs = document.createElement("div");
+      fs.className = "full";
+      fs.innerHTML = `<img alt="">`;
+      let i = start;
+      const img = fs.querySelector("img");
+      const draw = () => (img.src = d.image_urls[i]);
+      fs.addEventListener("click", () => fs.remove());
+      fs._step = (n) => { i = (i + n + d.image_urls.length) % d.image_urls.length; draw(); };
+      let x0 = null;
+      fs.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+      fs.addEventListener("touchend", (e) => {
+        if (x0 === null) return;
+        const dx = e.changedTouches[0].clientX - x0;
+        x0 = null;
+        if (Math.abs(dx) > 40) { e.preventDefault(); fs._step(dx < 0 ? 1 : -1); }
+      });
+      draw();
+      ov.appendChild(fs);
+    };
+    const onKey = (e) => {
+      const fs = ov.querySelector(".full");
+      if (e.key === "Escape") (fs ? fs.remove() : close());
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const n = e.key === "ArrowRight" ? 1 : -1;
+        if (fs) fs._step(n);
+        else if (show) show.go(show.index + n);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    ov.querySelector(".x").addEventListener("click", close);
+    ov.querySelector(".dlg").addEventListener("click", (e) => { if (e.target.classList.contains("dlg")) close(); });
+    const big = ov.querySelector(".big");
+    if (big) show = this._slideshow(big, d.image_urls, ov.querySelector(".win > .count"), (i) => full(i));
+  }
+}
+
+if (!customElements.get("pornothek-karten")) {
+  customElements.define("pornothek-karten", PornothekKarten);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "pornothek-karten",
+    name: "Pornothek",
+    description: "Wunschliste, Warenkorb, Bestellungen und gekaufte Titel aus xjuggler, jeedoo und OpenErotik mit Covern",
+  });
+  console.info(`%c PORNOTHEK-KARTEN ${VERSION} `, "background:#c2185b;color:#fff");
+}

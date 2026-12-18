@@ -1,0 +1,23 @@
+{
+  "domain": "pornothek",
+  "name": "Pornothek",
+  "codeowners": [
+    "@Schimmelreiter"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/Schimmelreiter/ha-pornothek",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Schimmelreiter/ha-pornothek/issues",
+  "requirements": [
+    "beautifulsoup4>=4.12"
+  ],
+  "version": "0.2.0",
+  "after_dependencies": [
+    "frontend"
+  ]
+}

@@ -1,0 +1,95 @@
+"""Pornothek: wishlists, orders and bought titles of adult film shops with cover cards."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import aiohttp
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.typing import ConfigType
+
+from .client import SiteClient
+from .const import CARD_URL, CONF_SITE, DATA_DIR, DOMAIN, VERSION
+from .coordinator import Hub, PtCoordinator
+from .store import Store
+from .views import CoverView, async_register_websocket
+
+_LOGGER = logging.getLogger(__name__)
+PLATFORMS = [Platform.SENSOR]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the card once, independent of entries."""
+    path = Path(__file__).parent / "frontend" / "pornothek-karten.js"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(path), cache_headers=False)]
+    )
+    if "frontend" in hass.config.components:
+        add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    hass.http.register_view(CoverView(hass))
+    async_register_websocket(hass)
+    return True
+
+
+async def _hub(hass: HomeAssistant) -> Hub:
+    hub = hass.data.get(DOMAIN)
+    if hub is None:
+        base = Path(hass.config.path(DATA_DIR))
+        store = await hass.async_add_executor_job(Store, base)
+        hub = Hub(hass, store)
+        hass.data[DOMAIN] = hub
+    return hub
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    hub = await _hub(hass)
+    session = async_create_clientsession(
+        hass, cookie_jar=aiohttp.CookieJar(), auto_cleanup=True
+    )
+    client = SiteClient(
+        session, entry.data[CONF_SITE], entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD]
+    )
+    coordinator = PtCoordinator(hass, entry, hub, client)
+    hub.coordinators[entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
+    # Show what is stored right away; a full scan takes a minute and must
+    # not hold up Home Assistant's start once data exists.
+    await hub.rebuild()
+    counts = await hub.run(
+        hub.store.counts, coordinator.site, coordinator.account, coordinator.transit_days
+    )
+    try:
+        if counts["wishlist"] or counts["bought"] or counts["ordered"]:
+            coordinator.async_set_updated_data(counts)
+            entry.async_create_background_task(
+                hass, coordinator.async_refresh(), f"{DOMAIN}_first_refresh"
+            )
+        else:
+            await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        hub.coordinators.pop(entry.entry_id, None)
+        raise
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_reload))
+    return True
+
+
+async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    hub: Hub | None = hass.data.get(DOMAIN)
+    if ok and hub:
+        hub.coordinators.pop(entry.entry_id, None)
+        if not hub.coordinators:
+            await hub.async_stop()
+            hass.data.pop(DOMAIN, None)
+    return ok

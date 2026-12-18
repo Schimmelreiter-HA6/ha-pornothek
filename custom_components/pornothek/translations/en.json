@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add account",
+        "description": "An account on xjuggler, jeedoo or OpenErotik. Add the integration once per account; titles of all sites share one Pornothek. For OpenErotik both addresses (.com and .de) are read.",
+        "data": {
+          "site": "Site",
+          "username": "Username or email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The login for {account} was refused. Please enter the current password.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Login refused – wrong username or password.",
+      "cannot_connect": "Site not reachable."
+    },
+    "abort": {
+      "already_configured": "This account is already set up.",
+      "reauth_successful": "Signed in again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "scan_hours": "Scan every … hours",
+          "transit_days": "Count as ordered until … days after shipping"
+        }
+      }
+    }
+  },
+  "selector": {
+    "site": {
+      "options": {
+        "xjuggler": "xjuggler.de",
+        "jeedoo": "jeedoo.com",
+        "openerotik": "OpenErotik (shop.openerotik.com + .de)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "wishlist": {
+        "name": "Wishlist",
+        "unit_of_measurement": "titles"
+      },
+      "available": {
+        "name": "Wishlist available",
+        "unit_of_measurement": "titles"
+      },
+      "cheaper": {
+        "name": "Wishlist cheaper",
+        "unit_of_measurement": "titles"
+      },
+      "ordered": {
+        "name": "Ordered",
+        "unit_of_measurement": "items"
+      },
+      "bought": {
+        "name": "Bought titles",
+        "unit_of_measurement": "titles"
+      },
+      "covers_pending": {
+        "name": "Covers pending",
+        "unit_of_measurement": "titles"
+      },
+      "cart": {
+        "name": "Cart",
+        "unit_of_measurement": "titles"
+      }
+    }
+  }
+}

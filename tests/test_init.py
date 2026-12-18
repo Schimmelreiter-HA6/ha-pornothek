@@ -1,0 +1,231 @@
+"""Integration tests: config flow, scan, storage, WebSocket API, covers, events."""
+
+import re
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.pornothek.const import DOMAIN, EVENT_WISHLIST
+
+FIX = Path(__file__).parent / "fixtures"
+XJ = "https://www.xjuggler.de"
+JD = "https://de.jeedoo.com"
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 3000
+GIF = b"GIF89a" + b"0" * 30
+OE = "https://shop.openerotik.com/de"
+OED = "https://shop.openerotik.de"
+
+
+def fx(name: str) -> str:
+    return (FIX / name).read_text(encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def own_config_dir(hass, tmp_path):
+    """Keep the database out of the shared testing_config folder."""
+    hass.config.config_dir = str(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def no_pause():
+    with (
+        patch("custom_components.pornothek.coordinator.REQUEST_PAUSE", 0),
+        patch("custom_components.pornothek.coordinator.IMAGE_PAUSE", 0),
+        patch("custom_components.pornothek.client.REQUEST_PAUSE", 0),
+    ):
+        yield
+
+
+def mock_xj(aioclient_mock, wish2: str | None = None):
+    aioclient_mock.get(f"{XJ}/login/", text="<html></html>")
+    aioclient_mock.post(f"{XJ}/login/", text="")
+    aioclient_mock.get(f"{XJ}/mein-konto/bestellungen/bestellungen-anzeigen/?orderFilter=all", text=fx("xj_orders.html"))
+    aioclient_mock.get(f"{XJ}/mein-konto/wunschliste/seite/2/?show=wishlist", text=wish2 or fx("xj_wishlist_2.html"))
+    aioclient_mock.get(f"{XJ}/mein-konto/wunschliste/", text=fx("xj_wishlist_1.html"))
+    aioclient_mock.get(f"{XJ}/warenkorb/", text=fx("xj_cart_full.html"))
+    aioclient_mock.get(f"{XJ}/product/1625989/", text=fx("xj_product.html"))
+    aioclient_mock.get(re.compile(r"xjuggler\.de/product/\d+/"), text=fx("xj_wishlist_2.html"))
+    aioclient_mock.get(re.compile(r"img1\.xjuggler\.de/600/1625989(_1)?\.jpg"), content=JPEG,
+                       headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"img1\.(xjuggler\.de|jeedoo\.com)/600/1446800\.jpg"), content=JPEG,
+                       headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"img1\.(xjuggler\.de|jeedoo\.com)/"), status=404)
+
+
+def mock_jd(aioclient_mock):
+    aioclient_mock.get(f"{JD}/login/", text=fx("jd_logged_out.html"))
+    aioclient_mock.post(f"{JD}/login/", text="")
+    aioclient_mock.get(f"{JD}/mein-konto/", text=fx("jd_wishlist_3.html"))
+    aioclient_mock.get(f"{JD}/shopping-cart/", text=fx("jd_cart.html"))
+    for n in (1, 2, 3):
+        aioclient_mock.get(f"{JD}/mein-konto/bestellungen/ihre-wunschliste/?page={n}", text=fx(f"jd_wishlist_{n}.html"))
+        aioclient_mock.get(f"{JD}/mein-konto/bestellungen/bestellungen-anzeigen/?page={n}", text=fx(f"jd_orders_{n}.html"))
+
+
+def fxb(name: str) -> bytes:
+    return (FIX / name).read_bytes()
+
+
+def mock_oe(aioclient_mock):
+    latin = {"Content-Type": "text/html; charset=iso-8859-1"}
+    for base, wish, cart in ((OE, "oe_com_wishlist.html", "oe_com_cart.html"),
+                             (OED, "oe_de_wishlist.html", "oe_de_cart.html")):
+        aioclient_mock.get(f"{base}/login.php", content=fxb("oe_login.html"), headers=latin)
+        aioclient_mock.post(f"{base}/login.php?action=process", text="")
+        aioclient_mock.get(f"{base}/account_history.php", content=fxb("oe_history.html"), headers=latin)
+        aioclient_mock.get(f"{base}/wishlist.php", content=fxb(wish), headers=latin)
+        aioclient_mock.get(f"{base}/shopping_cart.php", content=fxb(cart), headers=latin)
+    aioclient_mock.get(f"{OE}/account_history_info.php?order_id=413311", content=fxb("oe_order_413311.html"), headers=latin)
+    aioclient_mock.get(re.compile(r"advanced_search_result\.php\?keywords=Testfilm"), content=fxb("oe_search.html"), headers=latin)
+    aioclient_mock.get(re.compile(r"advanced_search_result\.php"), content=fxb("oe_search_empty.html"), headers=latin)
+    aioclient_mock.get(f"{OE}/product_info.php?products_id=42548", content=fxb("oe_product.html"), headers=latin)
+    aioclient_mock.get(re.compile(r"product_info\.php"), content=fxb("oe_search_empty.html"), headers=latin)
+    aioclient_mock.get(re.compile(r"42548cl[12]\.jpg"), content=JPEG, headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"42548cl\d\.jpg"), content=GIF, headers={"Content-Type": "image/gif"})
+
+
+async def setup_entry(hass, site="xjuggler", user="tester"):
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=f"{site}:{user}", title=f"{site} – {user}",
+        data={"site": site, "username": user, "password": "pw"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return entry
+
+
+async def test_config_flow(hass: HomeAssistant, aioclient_mock) -> None:
+    mock_xj(aioclient_mock)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    with patch("custom_components.pornothek.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"site": "xjuggler", "username": "Tester", "password": "pw"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "xjuggler:tester"
+    login = [c for c in aioclient_mock.mock_calls if c[0] == "POST"]
+    assert login and login[0][2]["username"] == "Tester" and login[0][2]["login_hit"] == "true"
+
+
+async def test_config_flow_bad_login(hass: HomeAssistant, aioclient_mock) -> None:
+    aioclient_mock.get(f"{XJ}/login/", text="<html></html>")
+    aioclient_mock.post(f"{XJ}/login/", text="")
+    aioclient_mock.get(f"{XJ}/mein-konto/bestellungen/bestellungen-anzeigen/?orderFilter=all",
+                       text=fx("xj_logged_out.html"))
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"site": "xjuggler", "username": "x", "password": "y"}
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, hass_client) -> None:
+    mock_xj(aioclient_mock)
+    mock_jd(aioclient_mock)
+    mock_oe(aioclient_mock)
+    xj = await setup_entry(hass)
+    await setup_entry(hass, "jeedoo", "tester")
+    await setup_entry(hass, "openerotik", "tester@example.org")
+
+    states = {s.entity_id: s.state for s in hass.states.async_all("sensor")}
+    assert states["sensor.xjuggler_tester_wishlist"] == "3", states
+    assert states["sensor.jeedoo_tester_wishlist"] == "4"
+    assert states["sensor.jeedoo_tester_ordered"] == "2"
+    assert states["sensor.xjuggler_tester_cart"] == "1"
+    oe = "sensor.openerotik_tester_example_org_"
+    assert states[oe + "wishlist"] == "3" and states[oe + "cart"] == "2"
+    assert states[oe + "bought_titles"] == "2", states
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "pornothek/titles", "limit": 100})
+    res = (await ws.receive_json())["result"]
+    by_key = {k: x for x in res["items"] for k in x["keys"]}
+    one = by_key["xj-1625989"]
+    # On the xjuggler and jeedoo wishlists, in the xjuggler cart, and on OpenErotik
+    # (same title, label 'Label A - Serie'): one card for both catalogues.
+    assert set(one["keys"]) == {"xj-1625989", "oe-42548"}
+    assert one["wish_shops"] == ["jeedoo", "openerotik.com", "xjuggler"] and one["available"]
+    assert one["cart_shops"] == ["xjuggler"] and one["buy_shops"] == ["openerotik.com"]
+    assert set(one["status"]) == {"wunschliste", "warenkorb", "gekauft"}
+    assert one["name"] == "Testfilm Eins" and len(one["image_urls"]) == 2
+    assert by_key["xj-2137570"]["status"] == ["wunschliste"]  # its order was cancelled
+    assert by_key["xj-1816074"]["status"] == ["gekauft", "wunschliste"]
+    assert by_key["xj-2137777"]["status"] == ["bestellt"]
+    assert by_key["xj-2137777"]["in_transit"][0]["carrier"] == "DHL"
+    assert by_key["xj-1635325"]["status"] == ["gekauft", "warenkorb", "wunschliste"]
+    assert by_key["oe-87714"]["status"] == ["warenkorb", "wunschliste"]
+    assert by_key["oe-87714"]["wish_shops"] == ["openerotik.de"]
+    kal = next(x for x in res["items"] if x["name"] == "Porn Kalender 2025")
+    assert kal["keys"][0].startswith("oe-x") and kal["status"] == ["gekauft"] and kal["images"] == 0
+    assert res["counts"]["cheaper"] >= 2 and res["counts"]["warenkorb"] == 4
+
+    await ws.send_json({"id": 2, "type": "pornothek/titles", "availability": "waiting"})
+    res = (await ws.receive_json())["result"]
+    assert {x["id"] for x in res["items"]} == {"xj-1816074"}
+
+    await ws.send_json({"id": 3, "type": "pornothek/titles", "search": "judith", "site": "jeedoo"})
+    res = (await ws.receive_json())["result"]
+    assert [x["id"] for x in res["items"]] == ["xj-2186342"]
+
+    await ws.send_json({"id": 4, "type": "pornothek/title", "title_key": "oe-42548"})
+    det = (await ws.receive_json())["result"]
+    assert det["runtime"] and len(det["wishlist"]) == 3 and len(det["cart"]) == 1
+    assert det["links"]["xjuggler"].startswith(XJ + "/product/1625989")
+    assert det["links"]["openerotik.com"].endswith("-p-42548.html")
+    assert det["links"]["openerotik.de"].endswith("products_id=42548")
+    assert det["purchases"][0]["invoice_url"] == OE + "/account_history_file.php?order_id=413311"
+    client = await hass_client()
+    resp = await client.get(det["image_urls"][1])
+    assert resp.status == 200 and (await resp.read()) == JPEG
+
+    # A product page without product data is not retried, its images are probed.
+    await ws.send_json({"id": 5, "type": "pornothek/title", "title_key": "xj-1446800"})
+    det = (await ws.receive_json())["result"]
+    assert det["image_files"] == 1 and det["details_site"] == "xjuggler:failed"
+
+    # OpenErotik images: cl1, cl2 stored; the 1x1 placeholder for cl3 ends the list.
+    hub = hass.data[DOMAIN]
+    assert hub.store.cover_path("oe-42548", 1).is_file()
+    assert not hub.store.cover_path("oe-42548", 2).exists()
+
+    # Second scan: the waiting title got an offer -> event.
+    events = []
+    hass.bus.async_listen(EVENT_WISHLIST, lambda e: events.append(e.data))
+    aioclient_mock.clear_requests()
+    w2 = fx("xj_wishlist_2.html").replace('"min_preis": "0.00"', '"min_preis": "19.00"')
+    assert w2 != fx("xj_wishlist_2.html")
+    mock_xj(aioclient_mock, wish2=w2)
+    mock_jd(aioclient_mock)
+    mock_oe(aioclient_mock)
+    await xj.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert [(e["kind"], e["key"], e["price"]) for e in events] == [("verfuegbar", "xj-1816074", 19.0)]
+    assert events[0]["name"] == "Testheft Drei"
+
+    # Unload both: storage closes cleanly.
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    assert DOMAIN not in hass.data
+
+
+async def test_cover_needs_auth(hass: HomeAssistant, aioclient_mock, hass_client_no_auth) -> None:
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    client = await hass_client_no_auth()
+    resp = await client.get("/api/pornothek/cover/xj-1625989/0")
+    assert resp.status == 401
+
+
+async def test_card_served(hass: HomeAssistant, aioclient_mock, hass_client) -> None:
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    client = await hass_client()
+    resp = await client.get("/pornothek/pornothek-karten.js")
+    assert resp.status == 200 and "pornothek-karten" in await resp.text()

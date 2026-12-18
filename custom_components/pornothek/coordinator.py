@@ -1,0 +1,211 @@
+"""Update logic: one coordinator per account, one shared hub for storage."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from . import parsers
+from .client import AuthError, SiteClient, SiteError
+from .const import (
+    CATALOG_OE,
+    CONF_SCAN_HOURS,
+    CONF_TRANSIT_DAYS,
+    DEFAULT_SCAN_HOURS,
+    DEFAULT_TRANSIT_DAYS,
+    DETAILS_PER_CYCLE,
+    DOMAIN,
+    EVENT_UPDATED,
+    EVENT_WISHLIST,
+    IMAGE_PAUSE,
+    MIN_IMAGE_BYTES,
+    REQUEST_PAUSE,
+    SITE_XJUGGLER,
+    SITES,
+)
+from .store import Store
+
+_LOGGER = logging.getLogger(__name__)
+MAX_IMAGES = 8
+
+
+class Hub:
+    """Shared store and background downloader for all accounts."""
+
+    def __init__(self, hass: HomeAssistant, store: Store) -> None:
+        self.hass = hass
+        self.store = store
+        self.coordinators: dict[str, PtCoordinator] = {}
+        self._task: asyncio.Task | None = None
+        self.transit_days = DEFAULT_TRANSIT_DAYS
+
+    async def run(self, func, *args):
+        return await self.hass.async_add_executor_job(func, *args)
+
+    async def rebuild(self) -> None:
+        days = [c.transit_days for c in self.coordinators.values()] or [DEFAULT_TRANSIT_DAYS]
+        self.transit_days = max(days)
+        await self.run(self.store.rebuild_index, self.transit_days)
+        self.hass.bus.async_fire(EVENT_UPDATED, {"version": self.store.version})
+
+    def _client_for(self, catalog: str) -> SiteClient | None:
+        """Client that reads product pages of a catalogue; xjuggler first,
+        because it delivers the richer product data."""
+        clients = [c.client for c in self.coordinators.values() if c.client.catalog == catalog]
+        clients.sort(key=lambda c: c.site != SITE_XJUGGLER)
+        return clients[0] if clients else None
+
+    @callback
+    def schedule_background(self) -> None:
+        if self._task and not self._task.done():
+            return
+        self._task = self.hass.async_create_background_task(
+            self._background(), f"{DOMAIN}_background"
+        )
+
+    async def _background(self) -> None:
+        """Product pages first, then cover images; batches until done."""
+        try:
+            while True:
+                did = 0
+                for catalog in {c.client.catalog for c in self.coordinators.values()}:
+                    did += await self._details_batch(catalog)
+                    did += await self._images_batch(catalog)
+                if not did:
+                    return
+                await self.rebuild()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - background must never die loudly
+            _LOGGER.exception("Background download stopped")
+
+    async def _details_batch(self, catalog: str) -> int:
+        client = self._client_for(catalog)
+        if client is None:
+            return 0
+        todo = await self.run(self.store.titles_without_details, catalog, DETAILS_PER_CYCLE)
+        done = 0
+        for key, pid in todo:
+            try:
+                details = await client.product(pid)
+                await self.run(self.store.save_details, key, details, client.site)
+            except parsers.ParseError as err:
+                # Page exists but holds no product (removed title): don't retry.
+                _LOGGER.debug("Product %s not readable on %s: %s", key, client.site, err)
+                await self.run(self.store.mark_details_failed, key, client.site)
+            except (SiteError, AuthError) as err:
+                _LOGGER.debug("Product pages paused: %s", err)
+                return done
+            done += 1
+            await asyncio.sleep(REQUEST_PAUSE)
+        return done
+
+    def _candidates(self, catalog: str, pid: int, urls: list[str] | None) -> tuple[list[list[str]], bool]:
+        """Image URLs to try: known list, or probing by file name."""
+        if catalog == CATALOG_OE:
+            if not urls:
+                return [], False
+            first = urls[0]
+            return [[first]] + [[first.replace("cl1.jpg", f"cl{n}.jpg")] for n in range(2, MAX_IMAGES + 1)], True
+        if urls:
+            return [[u] for u in urls], False
+        hosts = [cfg["img"] for cfg in SITES.values() if cfg["catalog"] == catalog and cfg["img"]]
+        names = [f"{pid}.jpg"] + [f"{pid}_{n}.jpg" for n in range(1, MAX_IMAGES)]
+        return [[f"{h}/600/{name}" for h in hosts] for name in names], True
+
+    async def _images_batch(self, catalog: str) -> int:
+        client = self._client_for(catalog)
+        if client is None:
+            return 0
+        todo = await self.run(self.store.titles_without_images, catalog, 50)
+        done = 0
+        for key, pid, urls in todo:
+            count = 0
+            candidates, probing = self._candidates(catalog, pid, urls)
+            try:
+                for options in candidates:
+                    data = None
+                    for url in options:
+                        data = await client.image(url)
+                        if data and len(data) >= MIN_IMAGE_BYTES:
+                            break
+                        data = None
+                    if not data:
+                        if probing:  # first gap ends the list
+                            break
+                        continue
+                    await self.run(_write, self.store.cover_path(key, count), data)
+                    count += 1
+                    await asyncio.sleep(IMAGE_PAUSE)
+            except SiteError as err:
+                _LOGGER.debug("Images of %s not loaded: %s", key, err)
+                continue  # try again next cycle
+            await self.run(self.store.set_image_files, key, count)
+            done += 1
+        return done  # 0 while the image server is down: stop, retry next cycle
+
+    async def async_stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+        await self.run(self.store.close)
+
+
+def _write(path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+class PtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Reads wishlist and orders of one account."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, hub: Hub, client: SiteClient) -> None:
+        hours = entry.options.get(CONF_SCAN_HOURS, DEFAULT_SCAN_HOURS)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} {entry.title}",
+            update_interval=timedelta(hours=hours),
+        )
+        self.hub = hub
+        self.client = client
+        self.site = client.site
+        self.account = entry.unique_id or entry.entry_id
+        self.transit_days = entry.options.get(CONF_TRANSIT_DAYS, DEFAULT_TRANSIT_DAYS)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        store = self.hub.store
+        try:
+            wish = await self.client.wishlist()
+            await asyncio.sleep(REQUEST_PAUSE)
+            cart = await self.client.cart()
+            await asyncio.sleep(REQUEST_PAUSE)
+            known = await self.hub.run(store.known_transactions, self.site, self.account)
+            orders = await self.client.orders(known)
+        except AuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except (SiteError, parsers.ParseError) as err:
+            raise UpdateFailed(str(err)) from err
+
+        events = await self.hub.run(store.save_wishlist, self.site, self.account, wish)
+        await self.hub.run(store.save_cart, self.site, self.account, cart)
+        await self.hub.run(store.save_purchases, self.site, self.account, orders)
+        await self.hub.rebuild()
+        for ev in events:
+            t = store.entry(ev["key"]) or {}
+            self.hass.bus.async_fire(
+                EVENT_WISHLIST,
+                {**ev, "id": t.get("id", ev["key"]), "name": t.get("name"),
+                 "label": t.get("label"), "medium": t.get("medium")},
+            )
+        self.hub.schedule_background()
+        return await self.hub.run(store.counts, self.site, self.account, self.transit_days)

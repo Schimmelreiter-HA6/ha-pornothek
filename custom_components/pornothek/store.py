@@ -1,0 +1,408 @@
+"""SQLite storage shared by all accounts, plus an in-memory index for the card.
+
+Titles are keyed '<catalog>-<product id>' (xjuggler and jeedoo share the
+catalogue 'xj', OpenErotik is 'oe'). Titles of different catalogues are
+shown as one card when title and main label match.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .client import norm, norm_label
+from .const import STATUS_BOUGHT, STATUS_CART, STATUS_ORDERED, STATUS_WISH
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS titles (
+    key TEXT PRIMARY KEY,
+    catalog TEXT, pid INTEGER,
+    name TEXT, label TEXT, medium TEXT, actors TEXT, director TEXT,
+    text TEXT, runtime TEXT, release TEXT, ean TEXT, language TEXT,
+    country TEXT, genre TEXT,
+    images TEXT,              -- JSON list of source URLs (largest size)
+    image_files INTEGER,      -- number of images stored locally, NULL = not yet
+    details_at TEXT,          -- when the product page was read
+    details_site TEXT,
+    first_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS wishlist (
+    site TEXT, account TEXT, shop TEXT, title_key TEXT,
+    link TEXT, added TEXT, wish_price REAL, price_new REAL, price_used REAL,
+    min_price REAL, available INTEGER, cheaper_by REAL, sale INTEGER,
+    ordered_on TEXT, first_price REAL, seen_at TEXT,
+    PRIMARY KEY (site, account, shop, title_key)
+);
+CREATE TABLE IF NOT EXISTS cart (
+    site TEXT, account TEXT, shop TEXT, title_key TEXT,
+    link TEXT, price REAL, qty INTEGER, seen_at TEXT,
+    PRIMARY KEY (site, account, shop, title_key)
+);
+CREATE TABLE IF NOT EXISTS purchases (
+    site TEXT, account TEXT, shop TEXT, transaction_id TEXT,
+    order_no TEXT, order_date TEXT, order_total REAL, invoice_url TEXT,
+    title_key TEXT, link TEXT, medium TEXT, condition TEXT, price REAL, qty INTEGER,
+    seller TEXT, status TEXT, shipped INTEGER, shipped_on TEXT, carrier TEXT,
+    tracking TEXT, tracking_url TEXT, cancelled INTEGER, seen_at TEXT,
+    PRIMARY KEY (site, transaction_id)
+);
+CREATE INDEX IF NOT EXISTS purchases_title ON purchases(title_key);
+CREATE INDEX IF NOT EXISTS wishlist_title ON wishlist(title_key);
+CREATE INDEX IF NOT EXISTS cart_title ON cart(title_key);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+TITLE_FIELDS = (
+    "name", "label", "medium", "actors", "director", "text", "runtime",
+    "release", "ean", "language", "country", "genre",
+)
+_KEY_RE = re.compile(r"^[a-z]+-x?[0-9a-f]+$")
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def valid_key(key: str) -> bool:
+    return bool(_KEY_RE.match(key or ""))
+
+
+class Store:
+    """Thread-safe SQLite access. All methods are blocking (run in executor)."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = base
+        self.covers = base / "covers"
+        self.covers.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(base / "pornothek.db", check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.executescript(SCHEMA)
+        self._lock = threading.RLock()
+        self.index: list[dict[str, Any]] = []
+        self._by_key: dict[str, dict[str, Any]] = {}
+        self.version = 0
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # ---------------------------------------------------------------- titles
+    def _upsert_title(self, item: dict[str, Any], now: str) -> None:
+        """Insert a title or fill gaps; list data never overwrites page details."""
+        key = item["key"]
+        cur = self._db.execute("SELECT * FROM titles WHERE key=?", (key,)).fetchone()
+        if cur is None:
+            catalog, _, rest = key.partition("-")
+            pid = int(rest) if rest.isdigit() else None
+            unresolved = pid is None
+            self._db.execute(
+                "INSERT INTO titles (key, catalog, pid, name, label, medium, actors, director,"
+                " first_seen, details_at, details_site, image_files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (key, catalog, pid, item.get("name"), item.get("label"), item.get("medium"),
+                 item.get("actors"), item.get("director"), now,
+                 now if unresolved else None, "unresolved" if unresolved else None,
+                 0 if unresolved else None),
+            )
+            return
+        updates = {
+            k: item[k]
+            for k in ("name", "label", "medium", "actors", "director")
+            if item.get(k) and not cur[k]
+        }
+        if updates:
+            sets = ", ".join(f"{k}=?" for k in updates)
+            self._db.execute(f"UPDATE titles SET {sets} WHERE key=?", (*updates.values(), key))
+
+    def save_details(self, key: str, details: dict[str, Any], site: str) -> None:
+        with self._lock, self._db:
+            self._upsert_title({**details, "key": key}, _now())
+            vals = {k: details.get(k) for k in TITLE_FIELDS if details.get(k)}
+            vals["details_at"] = _now()
+            vals["details_site"] = site
+            if details.get("images"):
+                vals["images"] = json.dumps(details["images"])
+            sets = ", ".join(f"{k}=?" for k in vals)
+            self._db.execute(f"UPDATE titles SET {sets} WHERE key=?", (*vals.values(), key))
+
+    def mark_details_failed(self, key: str, site: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE titles SET details_at=?, details_site=? WHERE key=?",
+                (_now(), f"{site}:failed", key),
+            )
+
+    def titles_without_details(self, catalog: str, limit: int) -> list[tuple[str, int]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, pid FROM titles WHERE details_at IS NULL AND catalog=? AND pid IS NOT NULL"
+                " ORDER BY first_seen DESC LIMIT ?",
+                (catalog, limit),
+            ).fetchall()
+        return [(r["key"], r["pid"]) for r in rows]
+
+    def titles_without_images(self, catalog: str, limit: int) -> list[tuple[str, int, list[str] | None]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, pid, images FROM titles WHERE image_files IS NULL AND details_at IS NOT NULL"
+                " AND catalog=? ORDER BY first_seen DESC LIMIT ?",
+                (catalog, limit),
+            ).fetchall()
+        return [(r["key"], r["pid"], json.loads(r["images"]) if r["images"] else None) for r in rows]
+
+    def set_image_files(self, key: str, count: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE titles SET image_files=? WHERE key=?", (count, key))
+
+    def cover_path(self, key: str, n: int) -> Path:
+        return self.covers / key / f"{n}.jpg"
+
+    def known_transactions(self, site: str, account: str) -> dict[str, str]:
+        with self._lock:
+            return {
+                r["transaction_id"]: r["title_key"]
+                for r in self._db.execute(
+                    "SELECT transaction_id, title_key FROM purchases WHERE site=? AND account=?",
+                    (site, account),
+                )
+            }
+
+    # -------------------------------------------------------------- wishlist
+    def save_wishlist(
+        self, site: str, account: str, items: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Replace the wishlist of one account. Returns change events
+        (new, newly available or cheaper than before)."""
+        now = _now()
+        events: list[dict[str, Any]] = []
+        with self._lock, self._db:
+            old = {
+                (r["shop"], r["title_key"]): r
+                for r in self._db.execute(
+                    "SELECT * FROM wishlist WHERE site=? AND account=?", (site, account)
+                )
+            }
+            had_any = bool(old)
+            seen = set()
+            for it in items:
+                ident = (it["shop"], it["key"])
+                seen.add(ident)
+                self._upsert_title(it, now)
+                prev = old.get(ident)
+                first_price = prev["first_price"] if prev and prev["first_price"] else it.get("min_price")
+                cheaper_by = it.get("cheaper_by")
+                if cheaper_by is None and first_price and it.get("min_price") and it["min_price"] < first_price:
+                    cheaper_by = round(first_price - it["min_price"], 2)
+                ev = {"key": it["key"], "shop": it["shop"], "price": it.get("min_price")}
+                if prev is not None:
+                    if it.get("available") and not prev["available"]:
+                        events.append({"kind": "verfuegbar", **ev})
+                    elif (
+                        it.get("available") and prev["min_price"] and it.get("min_price")
+                        and it["min_price"] < prev["min_price"] - 0.005
+                    ):
+                        events.append({"kind": "guenstiger", **ev, "before": prev["min_price"]})
+                elif had_any:
+                    events.append({"kind": "neu", **ev})
+                self._db.execute(
+                    "INSERT OR REPLACE INTO wishlist VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (site, account, it["shop"], it["key"], it.get("link"), it.get("added"),
+                     it.get("wish_price"), it.get("price_new"), it.get("price_used"), it.get("min_price"),
+                     int(bool(it.get("available"))), cheaper_by, int(bool(it.get("sale"))),
+                     it.get("ordered_on"), first_price, now),
+                )
+            for shop, key in set(old) - seen:
+                self._db.execute(
+                    "DELETE FROM wishlist WHERE site=? AND account=? AND shop=? AND title_key=?",
+                    (site, account, shop, key),
+                )
+        for ev in events:
+            ev["site"] = site
+            ev["account"] = account
+        return events
+
+    def save_cart(self, site: str, account: str, items: list[dict[str, Any]]) -> None:
+        now = _now()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM cart WHERE site=? AND account=?", (site, account))
+            for it in items:
+                self._upsert_title(it, now)
+                self._db.execute(
+                    "INSERT OR REPLACE INTO cart VALUES (?,?,?,?,?,?,?,?)",
+                    (site, account, it["shop"], it["key"], it.get("link"), it.get("price"),
+                     it.get("qty") or 1, now),
+                )
+
+    # ------------------------------------------------------------- purchases
+    def save_purchases(self, site: str, account: str, items: list[dict[str, Any]]) -> None:
+        now = _now()
+        with self._lock, self._db:
+            for it in items:
+                self._upsert_title(it, now)
+                self._db.execute(
+                    "INSERT OR REPLACE INTO purchases VALUES"
+                    " (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (site, account, it.get("shop"), it["transaction"], it.get("order_no"),
+                     it.get("order_date"), it.get("order_total"), it.get("invoice_url"), it["key"],
+                     it.get("link"), it.get("medium"), it.get("condition"), it.get("price"),
+                     it.get("qty") or 1, it.get("seller"), it.get("status"),
+                     int(bool(it.get("shipped"))), it.get("shipped_on"), it.get("carrier"),
+                     it.get("tracking"), it.get("tracking_url"), int(bool(it.get("cancelled"))), now),
+                )
+
+    # ----------------------------------------------------------------- index
+    def rebuild_index(self, transit_days: int) -> None:
+        """One summary per card: titles on a wishlist, in a cart or ordered."""
+        limit = (date.today() - timedelta(days=transit_days)).isoformat()
+        with self._lock:
+            titles = {r["key"]: dict(r) for r in self._db.execute("SELECT * FROM titles")}
+            rows: dict[str, dict[str, list[dict]]] = {}
+            for table, kind in (("wishlist", "w"), ("cart", "c"),
+                                ("purchases WHERE cancelled=0", "b")):
+                for r in self._db.execute(f"SELECT * FROM {table}"):
+                    rows.setdefault(r["title_key"], {"w": [], "c": [], "b": []})[kind].append(dict(r))
+
+        # Group keys: same catalogue never merges, different catalogues merge
+        # when normalised title and main label are equal.
+        groups: dict[str, list[str]] = {}
+        by_sig: dict[str, list[str]] = {}
+        for key in rows:
+            t = titles.get(key, {})
+            sig = f"{norm(t.get('name'))}|{norm_label(t.get('label'))}"
+            target = None
+            if norm(t.get("name")) and norm_label(t.get("label")):
+                cat = key.split("-", 1)[0]
+                for other in by_sig.get(sig, []):
+                    if all(k.split("-", 1)[0] != cat for k in groups[other]):
+                        target = other
+                        break
+            if target:
+                groups[target].append(key)
+            else:
+                groups[key] = [key]
+                by_sig.setdefault(sig, []).append(key)
+
+        index = []
+        by_key: dict[str, dict[str, Any]] = {}
+        for keys in groups.values():
+            # The title with stored images and details leads the card.
+            keys.sort(key=lambda k: (-(titles.get(k, {}).get("image_files") or 0),
+                                     titles.get(k, {}).get("details_at") is None))
+            lead = keys[0]
+            t = titles.get(lead) or {}
+            w = [x for k in keys for x in rows[k]["w"]]
+            c = [x for k in keys for x in rows[k]["c"]]
+            b = [x for k in keys for x in rows[k]["b"]]
+            status = set()
+            if w:
+                status.add(STATUS_WISH)
+            if c:
+                status.add(STATUS_CART)
+            open_buys = [x for x in b if not x["shipped"] or (x["shipped_on"] or "9999") >= limit]
+            if open_buys:
+                status.add(STATUS_ORDERED)
+            if any(x not in open_buys for x in b):
+                status.add(STATUS_BOUGHT)
+            prices = [x["min_price"] for x in w if x["min_price"]]
+            cheaper = [x["cheaper_by"] for x in w if x["cheaper_by"] and x["available"]]
+            dates = ([x["added"] for x in w if x["added"]] + [x["seen_at"] for x in c if x["seen_at"]]
+                     + [x["order_date"] for x in b if x["order_date"]])
+            def pick(f: str, t=t, keys=keys) -> Any:
+                return t.get(f) or next(
+                    (titles[k][f] for k in keys if titles.get(k, {}).get(f)), None)
+            entry = {
+                "id": lead,
+                "keys": keys,
+                "name": pick("name") or lead,
+                "label": pick("label"),
+                "medium": pick("medium"),
+                "actors": pick("actors"),
+                "director": pick("director"),
+                "status": sorted(status),
+                "sites": sorted({x["site"] for x in w + c + b}),
+                "wish_shops": sorted({x["shop"] for x in w}),
+                "cart_shops": sorted({x["shop"] for x in c}),
+                "buy_shops": sorted({x["shop"] for x in b if x["shop"]}),
+                "available": any(x["available"] for x in w),
+                "waiting": bool(w) and not any(x["available"] for x in w),
+                "min_price": min(prices) if prices else None,
+                "cart_price": min([x["price"] for x in c if x["price"]], default=None),
+                "cheaper_by": max(cheaper) if cheaper else None,
+                "sale": any(x["sale"] for x in w),
+                "ordered_on": max([x["ordered_on"] for x in w if x["ordered_on"]], default=None),
+                "added": max([x["added"] for x in w if x["added"]], default=None),
+                "bought_on": max([x["order_date"] for x in b if x["order_date"]], default=None),
+                "in_transit": [
+                    {"carrier": x["carrier"], "tracking": x["tracking"], "url": x["tracking_url"],
+                     "shipped_on": x["shipped_on"], "shop": x["shop"]}
+                    for x in open_buys
+                ],
+                "date": max(dates) if dates else (t.get("first_seen") or ""),
+                "images": t.get("image_files") or 0,
+            }
+            index.append(entry)
+            for k in keys:
+                by_key[k] = entry
+        index.sort(key=lambda x: x["date"] or "", reverse=True)
+        self.index = index
+        self._by_key = by_key
+        self.version += 1
+
+    def entry(self, key: str) -> dict[str, Any] | None:
+        return self._by_key.get(key)
+
+    def title_detail(self, key: str) -> dict[str, Any] | None:
+        entry = self._by_key.get(key)
+        keys = entry["keys"] if entry else [key]
+        with self._lock:
+            ts = {r["key"]: dict(r) for r in self._db.execute(
+                f"SELECT * FROM titles WHERE key IN ({','.join('?' * len(keys))})", keys)}
+            if not ts:
+                return None
+            marks = ",".join("?" * len(keys))
+            wish = [dict(r) for r in self._db.execute(
+                f"SELECT * FROM wishlist WHERE title_key IN ({marks}) ORDER BY shop", keys)]
+            cart = [dict(r) for r in self._db.execute(
+                f"SELECT * FROM cart WHERE title_key IN ({marks}) ORDER BY shop", keys)]
+            buys = [dict(r) for r in self._db.execute(
+                f"SELECT * FROM purchases WHERE title_key IN ({marks}) ORDER BY order_date DESC", keys)]
+        lead = ts.get(keys[0]) or next(iter(ts.values()))
+        out = dict(lead)
+        for f in TITLE_FIELDS:
+            if not out.get(f):
+                out[f] = next((t[f] for t in ts.values() if t.get(f)), None)
+        out.pop("images", None)
+        out["keys"] = [k for k in keys if k in ts]
+        out["titles"] = {k: {"pid": t["pid"], "catalog": t["catalog"]} for k, t in ts.items()}
+        out["wishlist"] = wish
+        out["cart"] = cart
+        out["purchases"] = buys
+        return out
+
+    def counts(self, site: str, account: str, transit_days: int) -> dict[str, int]:
+        limit = (date.today() - timedelta(days=transit_days)).isoformat()
+        with self._lock:
+            q = self._db.execute
+            wish = q("SELECT COUNT(DISTINCT title_key), COUNT(DISTINCT CASE WHEN available THEN title_key END),"
+                     " COUNT(DISTINCT CASE WHEN available AND cheaper_by IS NOT NULL THEN title_key END)"
+                     " FROM wishlist WHERE site=? AND account=?", (site, account)).fetchone()
+            cart = q("SELECT COUNT(*) FROM cart WHERE site=? AND account=?", (site, account)).fetchone()
+            open_ = q("SELECT COUNT(*) FROM purchases WHERE site=? AND account=? AND cancelled=0"
+                      " AND (shipped=0 OR shipped_on>=?)", (site, account, limit)).fetchone()
+            bought = q("SELECT COUNT(DISTINCT title_key) FROM purchases WHERE site=? AND account=?"
+                       " AND cancelled=0", (site, account)).fetchone()
+            pending = q("SELECT COUNT(*) FROM titles WHERE image_files IS NULL").fetchone()
+        return {
+            "wishlist": wish[0] or 0,
+            "available": wish[1] or 0,
+            "cheaper": wish[2] or 0,
+            "cart": cart[0] or 0,
+            "ordered": open_[0] or 0,
+            "bought": bought[0] or 0,
+            "covers_pending": pending[0] or 0,
+        }

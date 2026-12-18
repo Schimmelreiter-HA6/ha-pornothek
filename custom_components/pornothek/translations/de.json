@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Konto hinzufügen",
+        "description": "Ein Konto bei xjuggler, jeedoo oder OpenErotik. Für jedes Konto die Integration einmal hinzufügen; Titel aller Seiten landen in derselben Pornothek. Bei OpenErotik werden beide Adressen (.com und .de) gelesen.",
+        "data": {
+          "site": "Seite",
+          "username": "Benutzername oder E-Mail",
+          "password": "Passwort"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Neu anmelden",
+        "description": "Die Anmeldung für {account} wurde abgelehnt. Bitte das aktuelle Passwort eingeben.",
+        "data": {
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Anmeldung abgelehnt – Benutzername oder Passwort stimmen nicht.",
+      "cannot_connect": "Seite nicht erreichbar."
+    },
+    "abort": {
+      "already_configured": "Dieses Konto ist schon eingerichtet.",
+      "reauth_successful": "Neu angemeldet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Einstellungen",
+        "data": {
+          "scan_hours": "Abruf alle … Stunden",
+          "transit_days": "Als „bestellt“ zählen bis … Tage nach Versand"
+        }
+      }
+    }
+  },
+  "selector": {
+    "site": {
+      "options": {
+        "xjuggler": "xjuggler.de",
+        "jeedoo": "jeedoo.com",
+        "openerotik": "OpenErotik (shop.openerotik.com + .de)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "wishlist": {
+        "name": "Wunschliste",
+        "unit_of_measurement": "Titel"
+      },
+      "available": {
+        "name": "Wunschliste verfügbar",
+        "unit_of_measurement": "Titel"
+      },
+      "cheaper": {
+        "name": "Wunschliste günstiger",
+        "unit_of_measurement": "Titel"
+      },
+      "ordered": {
+        "name": "Bestellt",
+        "unit_of_measurement": "Artikel"
+      },
+      "bought": {
+        "name": "Gekaufte Titel",
+        "unit_of_measurement": "Titel"
+      },
+      "covers_pending": {
+        "name": "Cover ausstehend",
+        "unit_of_measurement": "Titel"
+      },
+      "cart": {
+        "name": "Warenkorb",
+        "unit_of_measurement": "Titel"
+      }
+    }
+  }
+}
