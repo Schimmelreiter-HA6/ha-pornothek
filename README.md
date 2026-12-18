@@ -6,10 +6,10 @@ mit eigener Dashboard-Karte, die zu jedem Titel die Cover zeigt.
 Unterstützt: **xjuggler.de**, **jeedoo.com** und **OpenErotik** (shop.openerotik.com und shop.openerotik.de
 mit einem Konto; beide Adressen haben eigene Wunschlisten und Warenkörbe, die Bestellungen sind gemeinsam).
 
-xjuggler und jeedoo nutzen denselben Katalog mit denselben Produkt-IDs; ein Titel, der auf beiden Seiten
-vorkommt, ist **eine** Karte. OpenErotik hat einen eigenen Katalog: Ein OpenErotik-Titel wird mit einem
-xjuggler/jeedoo-Titel zusammengelegt, wenn Titel und Label übereinstimmen (Groß-/Kleinschreibung, Satzzeichen
-und Umlaute egal; beim Label zählt der Teil vor „ - “, also „Tabu - Pornoklassiker“ = „Tabu“).
+Jeder Shop hat seinen eigenen Katalog (xjuggler und jeedoo vergeben dieselben Nummern teils an
+verschiedene Artikel). Titel verschiedener Shops werden zu **einer** Karte zusammengelegt, wenn Titel und Label
+übereinstimmen (Groß-/Kleinschreibung, Satzzeichen und Umlaute egal; beim Label zählt der Teil vor „ - “,
+also „Tabu - Pornoklassiker“ = „Tabu“).
 
 ## Was gespeichert wird
 

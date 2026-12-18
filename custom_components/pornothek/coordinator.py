@@ -114,6 +114,9 @@ class Hub:
             except (SiteError, AuthError) as err:
                 _LOGGER.debug("Product pages paused: %s", err)
                 return done
+            except Exception:  # noqa: BLE001 - one odd page must not stop the rest
+                _LOGGER.warning("Product page of %s could not be read", key, exc_info=True)
+                await self.run(self.store.mark_details_failed, key, client.site)
             done += 1
             await asyncio.sleep(REQUEST_PAUSE)
         return done

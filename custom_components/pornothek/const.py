@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pornothek"
 NAME = "Pornothek"
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 
 CONF_SITE = "site"
 CONF_SCAN_HOURS = "scan_hours"
@@ -14,7 +14,10 @@ SITE_XJUGGLER = "xjuggler"
 SITE_JEEDOO = "jeedoo"
 SITE_OPENEROTIK = "openerotik"
 
-CATALOG_XJ = "xj"  # xjuggler and jeedoo share one catalogue (same product ids)
+CATALOG_XJ = "xj"
+# jeedoo numbers its products like xjuggler only for older titles; newer ids
+# point to different products, so jeedoo has a catalogue of its own.
+CATALOG_JD = "jd"
 CATALOG_OE = "oe"
 CATALOG_VOD = "vod"  # jeedoo stream/download titles (no product page)
 VOD_IMG = "https://vod.jeedoo.com"
@@ -29,7 +32,7 @@ SITES = {
     },
     SITE_JEEDOO: {
         "name": "jeedoo",
-        "catalog": CATALOG_XJ,
+        "catalog": CATALOG_JD,
         "shops": {"jeedoo": "https://de.jeedoo.com"},
         "img": "https://img1.jeedoo.com",
     },

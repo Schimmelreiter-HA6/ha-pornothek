@@ -83,10 +83,41 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        self._migrate()
         self._lock = threading.RLock()
         self.index: list[dict[str, Any]] = []
         self._by_key: dict[str, dict[str, Any]] = {}
         self.version = 0
+
+    def _migrate(self) -> None:
+        """Schema 2: jeedoo titles move from catalogue 'xj' to 'jd'.
+
+        Up to 0.2.x jeedoo rows used xjuggler's keys, but newer product ids
+        differ between the sites. Rows are re-keyed; titles get rebuilt from
+        the next scan and their product pages and covers are fetched again.
+        """
+        row = self._db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+        version = int(row[0]) if row else 1
+        if version >= 2:
+            return
+        with self._db:
+            for table in ("wishlist", "cart", "purchases"):
+                self._db.execute(
+                    f"UPDATE {table} SET title_key='jd-' || substr(title_key, 4)"
+                    " WHERE site='jeedoo' AND title_key LIKE 'xj-%'"
+                )
+            used = {r[0] for t in ("wishlist", "cart", "purchases")
+                    for r in self._db.execute(f"SELECT DISTINCT title_key FROM {t}")}
+            orphans = [r[0] for r in self._db.execute("SELECT key FROM titles WHERE catalog='xj'")
+                       if r[0] not in used]
+            for key in orphans:
+                self._db.execute("DELETE FROM titles WHERE key=?", (key,))
+                folder = self.covers / key
+                if folder.is_dir():
+                    for f in folder.glob("*"):
+                        f.unlink()
+                    folder.rmdir()
+            self._db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
 
     def close(self) -> None:
         with self._lock:

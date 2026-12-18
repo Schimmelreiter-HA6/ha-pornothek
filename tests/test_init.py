@@ -100,6 +100,8 @@ def mock_jd(aioclient_mock):
     for n in (1, 2, 3):
         aioclient_mock.get(f"{JD}/mein-konto/bestellungen/ihre-wunschliste/?page={n}", text=fx(f"jd_wishlist_{n}.html"))
         aioclient_mock.get(f"{JD}/mein-konto/bestellungen/bestellungen-anzeigen/?page={n}", text=fx(f"jd_orders_{n}.html"))
+    aioclient_mock.get(f"{JD}/product/1635325/", text=fx("jd_product.html"))
+    aioclient_mock.get(re.compile(r"de\.jeedoo\.com/product/\d+/"), text=fx("jd_wishlist_3.html"))
 
 
 def fxb(name: str) -> bytes:
@@ -185,17 +187,21 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
     by_key = {k: x for x in res["items"] for k in x["keys"]}
     one = by_key["xj-1625989"]
     # On the xjuggler and jeedoo wishlists, in the xjuggler cart, and on OpenErotik
-    # (same title, label 'Label A - Serie'): one card for both catalogues.
-    assert set(one["keys"]) == {"xj-1625989", "oe-42548"}
+    # (same title and main label 'Label A'): one card for all three catalogues.
+    assert set(one["keys"]) == {"xj-1625989", "jd-1625989", "oe-42548"}
     assert one["wish_shops"] == ["jeedoo", "openerotik.com", "xjuggler"] and one["available"]
     assert one["cart_shops"] == ["xjuggler"] and one["buy_shops"] == ["openerotik.com"]
     assert set(one["status"]) == {"wunschliste", "warenkorb", "gekauft"}
     assert one["name"] == "Testfilm Eins" and len(one["image_urls"]) == 2
     assert by_key["xj-2137570"]["status"] == ["wunschliste"]  # its order was cancelled
     assert by_key["xj-1816074"]["status"] == ["gekauft", "wunschliste"]
-    assert by_key["xj-2137777"]["status"] == ["bestellt"]
-    assert by_key["xj-2137777"]["in_transit"][0]["carrier"] == "DHL"
-    assert by_key["xj-1635325"]["status"] == ["gekauft", "warenkorb", "wunschliste"]
+    assert by_key["jd-2137777"]["status"] == ["bestellt"]
+    assert by_key["jd-2137777"]["in_transit"][0]["carrier"] == "DHL"
+    assert by_key["jd-1635325"]["status"] == ["gekauft", "warenkorb", "wunschliste"]
+    # Same number on xjuggler and jeedoo, different titles: two cards.
+    assert by_key["jd-1816074"] is not by_key["xj-1816074"]
+    assert by_key["jd-1816074"]["name"] == "Testfilm Neun"
+    assert by_key["jd-1816074"]["status"] == ["bestellt"]
     assert by_key["oe-87714"]["status"] == ["warenkorb", "wunschliste"]
     assert by_key["oe-87714"]["wish_shops"] == ["openerotik.de"]
     vod = by_key["vod-2858596"]
@@ -210,11 +216,12 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
 
     await ws.send_json({"id": 3, "type": "pornothek/titles", "search": "judith", "site": "jeedoo"})
     res = (await ws.receive_json())["result"]
-    assert [x["id"] for x in res["items"]] == ["xj-2186342"]
+    assert [x["id"] for x in res["items"]] == ["jd-2186342"]
 
     await ws.send_json({"id": 4, "type": "pornothek/title", "title_key": "oe-42548"})
     det = (await ws.receive_json())["result"]
     assert det["runtime"] and len(det["wishlist"]) == 3 and len(det["cart"]) == 1
+    assert det["links"]["jeedoo"].startswith(JD + "/product/1625989")
     assert det["links"]["xjuggler"].startswith(XJ + "/product/1625989")
     assert det["links"]["openerotik.com"].endswith("-p-42548.html")
     assert det["links"]["openerotik.de"].endswith("products_id=42548")
