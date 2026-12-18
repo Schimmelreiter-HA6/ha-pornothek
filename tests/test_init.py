@@ -17,6 +17,28 @@ XJ = "https://www.xjuggler.de"
 JD = "https://de.jeedoo.com"
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 3000
 GIF = b"GIF89a" + b"0" * 30
+
+
+def _logo_page() -> bytes:
+    """White 750x500 page with a small logo, like OpenErotik's placeholder."""
+    import io
+    import random
+
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGB", (750, 500), "white")
+    d = ImageDraw.Draw(im)
+    d.rectangle([300, 220, 450, 280], fill=(200, 30, 60))
+    rnd = random.Random(1)
+    for _ in range(3000):
+        x, y = rnd.randrange(750), rnd.randrange(500)
+        d.point((x, y), fill=(rnd.randrange(200, 256),) * 3)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95)
+    return buf.getvalue()
+
+
+LOGO = _logo_page()
 OE = "https://shop.openerotik.com/de"
 OED = "https://shop.openerotik.de"
 
@@ -99,6 +121,7 @@ def mock_oe(aioclient_mock):
     aioclient_mock.get(f"{OE}/product_info.php?products_id=42548", content=fxb("oe_product.html"), headers=latin)
     aioclient_mock.get(re.compile(r"product_info\.php"), content=fxb("oe_search_empty.html"), headers=latin)
     aioclient_mock.get(re.compile(r"42548cl[12]\.jpg"), content=JPEG, headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"42548cl3\.jpg"), content=LOGO, headers={"Content-Type": "image/jpeg"})
     aioclient_mock.get(re.compile(r"42548cl\d\.jpg"), content=GIF, headers={"Content-Type": "image/gif"})
 
 
@@ -205,7 +228,8 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client, h
     det = (await ws.receive_json())["result"]
     assert det["image_files"] == 1 and det["details_site"] == "xjuggler:failed"
 
-    # OpenErotik images: cl1, cl2 stored; the 1x1 placeholder for cl3 ends the list.
+    # OpenErotik images: cl1, cl2 stored; the white logo page for cl3 ends the list.
+    assert len(LOGO) > 2000
     hub = hass.data[DOMAIN]
     assert hub.store.cover_path("oe-42548", 1).is_file()
     assert not hub.store.cover_path("oe-42548", 2).exists()

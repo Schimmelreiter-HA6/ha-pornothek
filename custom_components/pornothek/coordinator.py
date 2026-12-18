@@ -147,7 +147,9 @@ class Hub:
                     data = None
                     for url in options:
                         data = await client.image(url)
-                        if data and len(data) >= MIN_IMAGE_BYTES:
+                        if data and len(data) >= MIN_IMAGE_BYTES and not (
+                            catalog == CATALOG_OE and await self.run(is_placeholder, data)
+                        ):
                             break
                         data = None
                     if not data:
@@ -168,6 +170,22 @@ class Hub:
         if self._task:
             self._task.cancel()
         await self.run(self.store.close)
+
+
+def is_placeholder(data: bytes) -> bool:
+    """OpenErotik answers a missing scene image with a white 750x500 page
+    showing its logo. Real covers and scenes are far from mostly white."""
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(data)) as im:
+            hist = im.convert("L").resize((150, 100)).histogram()
+    except Exception:  # noqa: BLE001 - not an image we can judge: keep it
+        return False
+    total = sum(hist)
+    return total > 0 and sum(hist[230:]) / total > 0.6
 
 
 def _write(path, data: bytes) -> None:
