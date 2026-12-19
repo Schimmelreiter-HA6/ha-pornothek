@@ -12,7 +12,7 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
@@ -63,8 +63,11 @@ async def _hub(hass: HomeAssistant) -> Hub:
             hub = Hub(hass, store)
             hass.data[DOMAIN] = hub
 
-            async def _scan(_now=None) -> None:
-                await hub.scan_collection()
+            @callback
+            def _scan(_now=None) -> None:
+                # A background task: reading the share takes a while and must
+                # not hold up the end of Home Assistant's start.
+                hass.async_create_background_task(hub.scan_collection(), f"{DOMAIN}_scan")
 
             # The collection is read a while after start and then once a day.
             hub.unsubs = [
