@@ -193,7 +193,10 @@ class PornothekKarten extends HTMLElement {
     let timer;
     $("search").addEventListener("input", (e) => {
       clearTimeout(timer);
-      timer = setTimeout(() => this._set({ search: e.target.value }), 300);
+      // Read the value now: inside a shadow root the event's target is cleared
+      // once dispatch is over, so it is gone when the timer fires.
+      const value = e.target.value;
+      timer = setTimeout(() => this._set({ search: value }), 300);
     });
     $("site").addEventListener("change", (e) => this._set({ site: e.target.value }));
     $("sort").addEventListener("change", (e) => this._set({ sort: e.target.value }));
