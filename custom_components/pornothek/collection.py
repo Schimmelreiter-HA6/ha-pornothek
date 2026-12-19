@@ -471,7 +471,8 @@ def rate(film: dict[str, Any], override: str | None = None) -> dict[str, Any]:
 
 
 def tokens(text: str | None) -> set[str]:
-    return set(norm(text).split())
+    """Words of a title; leading zeros of numbers do not count ('09' = '9')."""
+    return {t.lstrip("0") or "0" if t.isdigit() else t for t in norm(text).split()}
 
 
 def shop_variants(name: str | None) -> list[set[str]]:

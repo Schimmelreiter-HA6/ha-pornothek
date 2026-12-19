@@ -264,3 +264,9 @@ def test_copied_discs_are_one_film(tmp_path):
     bd = found[base]
     assert bd["kind"] == "film" and bd["disc"] and len(bd["videos"]) == 2
     assert bd["title"] == "Like Sister Like Slut" and col.rate(bd)["quality"] == "gut"
+
+
+def test_leading_zeros_do_not_count():
+    assert col.matches(col.tokens("110% Natural 09"), col.shop_variants("110% Natural 9"), set())
+    assert col.matches(col.tokens("Flesh Film 008"), col.shop_variants("Flesh Film No. 8"), set())
+    assert not col.matches(col.tokens("Flesh Film 08"), col.shop_variants("Flesh Film No. 80"), set())

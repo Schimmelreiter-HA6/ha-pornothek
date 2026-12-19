@@ -321,7 +321,8 @@ class SiteClient:
     # -------------------------------------------------------------- search
     async def search(self, query: str) -> list[dict[str, Any]]:
         """Titles of the shop matching `query`, with the images to fetch as covers."""
-        query = " ".join(query.split())
+        # Episode numbers are padded in the collection ('110% Natural 09'), not in the shops.
+        query = re.sub(r"\b0+(\d)", r"\1", " ".join(query.split()))
         if len(query) < 2:
             return []
         async with self._lock:
