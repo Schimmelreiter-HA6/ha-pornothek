@@ -197,3 +197,14 @@ def test_split_scenes_are_one_film(tmp_path):
     cs = found["Cum Swapping Sluts 02"]
     assert cs["kind"] == "film" and len(cs["videos"]) == 6 and cs["covers"] == ["Cover - Front.jpg"]
     assert col.parse_folder("DP Me 1 (HD Split Scenes)") == ("DP Me 1", None, ["HD Split Scenes"])
+
+
+def test_syncback_versions_ignored(tmp_path):
+    root = tmp_path / "Genres"
+    _film(root, "GGG - 666 - JT - SexBox/GGG - 321 Sperma ist meins", "a.avi", _probe("mpeg4", 2000))
+    _film(root, "GGG - 666 - JT - SexBox/GGG - 321 Sperma ist meins/$SBV$", "a.avi", _probe("mpeg4", 2000))
+    _film(root, "X/Filme/Y (Split Scenes)/01", "s.mp4", _probe("h264", 3000))
+    _film(root, "X/Filme/Y (Split Scenes)/01/$SBV$", "s.mp4", _probe("h264", 3000))
+    found = col.scan(root)
+    assert sorted(f["title"] for f in found) == ["GGG - 321 Sperma ist meins", "Y"]
+    assert len(next(f for f in found if f["title"] == "Y")["videos"]) == 1

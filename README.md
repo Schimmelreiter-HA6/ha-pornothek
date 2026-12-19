@@ -71,7 +71,7 @@ Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com und .de; nur für Admins
 
 Die Integration liest die eigene Filmsammlung von einer in Home Assistant eingebundenen Freigabe
 (`/media/Pornos/Genres`, eingebunden als Netzwerkspeicher für Medien; nur Lesen nötig). Der
-Genre-Ordner `Zoophilia` wird nie gelesen. Was ein Eintrag ist, ergibt sich aus den Ordnern darüber:
+Genre-Ordner `Zoophilia` und die Versionsordner `$SBV$` von SyncBack Pro werden nie gelesen. Was ein Eintrag ist, ergibt sich aus den Ordnern darüber:
 
 | Art | Eintrag |
 |---|---|

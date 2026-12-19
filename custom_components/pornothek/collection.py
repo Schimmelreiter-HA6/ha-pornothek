@@ -51,6 +51,9 @@ _KIND_DIRS = [({"ebooks", "magazine", "comics"}, KIND_MAG), ({"clips", "sites", 
 # A folder with this many separate videos is a clip collection, not a film
 # (a film has one file, or a few parts next to an upscale).
 CLIP_FOLDER_VIDEOS = 5
+# Folders never read: SyncBack Pro keeps older versions of backed-up files in
+# "$SBV$"; the current files lie one level up.
+IGNORED_DIRS = {"$sbv$"}
 # A film cut into scenes: "Load Sharing 2 (Split Scenes)", "… - Split Scenes",
 # "(HD Split Scenes)", "(WEB-DL, SPLIT SCENES)"; one entry for all its scenes,
 # also when every scene lies in a folder of its own.
@@ -236,6 +239,8 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
         for d in subdirs:
             if not rel.parts and d.name.casefold() in skip_top:
                 continue
+            if d.name.casefold() in IGNORED_DIRS:
+                continue
             stack.append(Path(d.path))
         if not rel.parts:
             continue
@@ -275,7 +280,7 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
     pics = list(images)
     for v in videos:
         found.append((v.name, v, False))
-    todo = [Path(d.path) for d in subdirs]
+    todo = [Path(d.path) for d in subdirs if d.name.casefold() not in IGNORED_DIRS]
     while todo:
         d = todo.pop()
         try:
@@ -286,7 +291,8 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
         for e in entries:
             try:
                 if e.is_dir():
-                    todo.append(Path(e.path))
+                    if e.name.casefold() not in IGNORED_DIRS:
+                        todo.append(Path(e.path))
                     continue
             except OSError:
                 continue
