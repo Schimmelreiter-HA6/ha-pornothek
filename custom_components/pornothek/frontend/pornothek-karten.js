@@ -1,5 +1,5 @@
 /* pornothek-karten – cover cards for wishlists, orders and bought titles. */
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de" };
 const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik" };
 const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt", lokal: "Lokal" };
@@ -73,6 +73,12 @@ input { width:100%; box-sizing:border-box; }
 .path { font-family:monospace; font-size:12px; word-break:break-all; margin:4px 0; }
 .path a { margin-right:8px; }
 .copy { font:inherit; font-size:12px; border:1px solid var(--divider-color); color:var(--primary-text-color); background:transparent; border-radius:10px; padding:2px 8px; cursor:pointer; }
+.hits { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; margin:8px 0; }
+.hit { border:1px solid var(--divider-color); border-radius:8px; padding:6px; font-size:12px; display:flex; flex-direction:column; gap:3px; }
+.hit img { width:100%; aspect-ratio:5/7; object-fit:contain; background:rgba(127,127,127,.12); border-radius:4px; }
+.hit .nm { font-weight:600; font-size:13px; line-height:1.25; }
+.sbar { display:flex; gap:6px; margin-top:8px; }
+.sbar input { flex:1; }
 .qbtn { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .small { font-size:12px; color:var(--secondary-text-color); }
 .rm { font:inherit; font-size:12px; border:1px solid rgba(244,67,54,.6); color:var(--primary-text-color); background:transparent; border-radius:10px; padding:3px 9px; cursor:pointer; }
@@ -445,9 +451,70 @@ class PornothekKarten extends HTMLElement {
       ${f.override ? ` · von dir festgelegt (automatisch: ${QUALITY[f.auto_quality]})` : ""}
       ${f.scenes ? ` · in ${f.video_count || (f.videos || []).length} Szenen zerlegt` : ""}
       ${f.decode_pending ? ` · Fehlerprüfung ausstehend` : ""}
-      <div class="path"><a href="${esc(openUrl(f.path))}" title="Im Explorer öffnen">📂 ${esc(winPath(f.path))}</a><button class="copy" data-path="${esc(winPath(f.path))}">Pfad kopieren</button></div>
+      ${f.path ? `<div class="path"><a href="${esc(openUrl(f.path))}" title="Im Explorer öffnen">📂 ${esc(winPath(f.path))}</a><button class="copy" data-path="${esc(winPath(f.path))}">Pfad kopieren</button></div>` : ""}
       ${vids}
+      <div class="qbtn"><button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}">In den Shops suchen</button>${
+        admin && !f.pictures && ["film", "magazin"].includes(f.kind || "film")
+          ? `<button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}" data-cover="1">Cover aus Shop holen</button>` : ""}</div>
+      <div class="search" data-film="${esc(f.id)}"></div>
       ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
+  }
+
+  _searchPanel(box, film, query, coverMode, done) {
+    const admin = this._hass.user && this._hass.user.is_admin;
+    const canCover = admin && !film.pictures && ["film", "magazin"].includes(film.kind || "film");
+    box.innerHTML = `<div class="sbar"><input type="search" value="${esc(query)}"><button class="copy go">Suchen</button></div>
+      <div class="small info"></div><div class="hits"></div>`;
+    const input = box.querySelector("input");
+    const info = box.querySelector(".info");
+    const list = box.querySelector(".hits");
+    const run = async () => {
+      info.textContent = "Suche in xjuggler, jeedoo und OpenErotik …";
+      list.innerHTML = "";
+      let res;
+      try {
+        res = await this._hass.connection.sendMessagePromise({ type: "pornothek/search", query: input.value });
+      } catch (err) {
+        info.textContent = `Suche fehlgeschlagen: ${err.message || err.code || err}`;
+        return;
+      }
+      const hits = coverMode ? res.hits.filter((h) => h.can_cover) : res.hits;
+      info.textContent = hits.length
+        ? `${hits.length} Treffer${coverMode ? " mit Cover" : ""}`
+        : "Keine Treffer – Suchbegriff kürzen oder anders schreiben.";
+      list.innerHTML = hits.map((h, i) => `<div class="hit">
+          ${h.image ? `<img src="${esc(h.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <div class="nm">${esc(h.name)}</div>
+          <div>${esc([SHOP_NAMES[h.shop] || h.shop, h.label].filter(Boolean).join(" · "))}</div>
+          ${h.price ? `<div>ab ${eur(h.price)}</div>` : ""}
+          ${h.status.length ? `<div>${h.status.map((s) => `<span class="b">${esc(STATUS_LABEL[s] || s)}</span>`).join(" ")}</div>` : ""}
+          <a href="${esc(h.url)}" target="_blank" rel="noopener">Im Shop öffnen</a>
+          ${canCover && h.can_cover ? `<button class="copy take" data-i="${i}">Cover übernehmen</button>` : ""}
+        </div>`).join("");
+      list.querySelectorAll(".take").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const h = hits[+b.dataset.i];
+          b.disabled = true;
+          b.textContent = "Wird gespeichert …";
+          try {
+            const r = await this._hass.connection.sendMessagePromise({ type: "pornothek/fetch_covers", film: film.id, key: h.key });
+            if (!r.written.length) {
+              b.textContent = "Kein Cover geladen";
+              return;
+            }
+            window.alert(`Im Filmordner gespeichert:\n${r.written.join("\n")}`);
+            done();
+          } catch (err) {
+            b.disabled = false;
+            b.textContent = "Cover übernehmen";
+            window.alert(`Cover holen hat nicht geklappt: ${err.message || err.code || err}`);
+          }
+        })
+      );
+    };
+    box.querySelector(".go").addEventListener("click", run);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+    run();
   }
 
   async _open(id) {
@@ -526,7 +593,14 @@ class PornothekKarten extends HTMLElement {
     document.addEventListener("keydown", onKey);
     ov.querySelector(".x").addEventListener("click", close);
     ov.querySelector(".dlg").addEventListener("click", (e) => { if (e.target.classList.contains("dlg")) close(); });
-    ov.querySelectorAll(".win .copy").forEach((btn) =>
+    ov.querySelectorAll(".win .srch").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const box = ov.querySelector(`.search[data-film="${btn.dataset.film}"]`);
+        const film = (d.local || []).find((f) => f.id === btn.dataset.film) || {};
+        this._searchPanel(box, film, btn.dataset.q, !!btn.dataset.cover, () => { close(); this._open(id); this._reload(true); });
+      })
+    );
+    ov.querySelectorAll(".win .copy:not(.srch)").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const text = btn.dataset.path;
         try {

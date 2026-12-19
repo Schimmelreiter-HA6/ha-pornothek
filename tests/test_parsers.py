@@ -155,3 +155,37 @@ def test_oe_product():
     assert p["actors"] == "Carole P, Cathy M" and p["genre"] == "Hardcore Spielfilm, Oral"
     assert p["country"] == "Frankreich" and p["text"].startswith("Sam")
     assert p["images"] == ["https://shop.openerotik.com/img/tabu/testfilm-eins-42548cl1.jpg"]
+
+
+def test_search_parsers():
+    from custom_components.pornothek import parsers as p
+
+    xj = p.xj_search(load("xj_wishlist_1.html"))
+    assert xj and all(isinstance(r["pid"], int) and r["name"] for r in xj)
+
+    grid = """<div class="listing-grid"><a href="/product/1684022-Load-Sharing-2/" class="item group">
+      <span class="relative"><img src="https://img1.jeedoo.com/180/1684022.webp"></span>
+      <span class="mt-2.5 block truncate">Load Sharing 2</span>
+      <span class="mt-1 flex"><span>ab <strong>29,52&nbsp;€</strong></span></span></a>
+      <div class="item group relative"><a href="/stream-download/vod_ms_1468583-Load-Sharing-2/" class="block">
+      <span class="relative"><img src="x"></span><span class="mt-2.5">Load Sharing 2</span>
+      <span class="mt-1 flex"><span>ab <strong>9,99&nbsp;€</strong></span></span></a><button>♥</button></div></div>"""
+    page = load("jd_wishlist_1.html").replace("</body>", grid + "</body>")
+    jd = p.jd_search(page)
+    assert jd == [
+        {"pid": 1684022, "vod": False, "name": "Load Sharing 2", "label": None, "price": 29.52,
+         "link": "/product/1684022-Load-Sharing-2/"},
+        {"pid": 1468583, "vod": True, "name": "Load Sharing 2", "label": None, "price": 9.99,
+         "link": "/stream-download/vod_ms_1468583-Load-Sharing-2/"},
+    ]
+
+    oe = p.oe_search_hits("""<div class="product-listing"><div class="product-image">
+      <img class="lazyload" data-src="https://shop.openerotik.com/img/ep-video/cc-bestsellers-17408cf1.jpg"></div>
+      <div class="product-body"><p class="product-title"><a class="itemTitle"
+      href="https://shop.openerotik.com/de/cc-bestsellers-p-17408.html"
+      title="Color Climax Bestsellers No.241 - Der Original Kult-Porno (ep video)">x</a></p>
+      <p class="product-price"><span class="product-price-new">nur 18,99</span></p></div></div>""")
+    assert oe == [{"pid": 17408, "name": "Color Climax Bestsellers No.241 - Der Original Kult-Porno",
+                   "label": "ep video", "price": 18.99,
+                   "link": "https://shop.openerotik.com/de/cc-bestsellers-p-17408.html",
+                   "image": "https://shop.openerotik.com/img/ep-video/cc-bestsellers-17408cf1.jpg"}]

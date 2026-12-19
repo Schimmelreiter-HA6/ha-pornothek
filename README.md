@@ -116,6 +116,17 @@ Im Detaildialog steht bei jedem lokalen Eintrag der Pfad ohne Laufwerksbuchstabe
 (E: auf dem Dateiserver, S: auf den anderen PCs; anpassbar in `pornothek-open.ps1`), und öffnet nur
 Pfade unterhalb von `\Dateien\Porn\`.
 
+### In den Shops suchen und Cover holen
+
+Im Detaildialog sucht „In den Shops suchen“ den Titel gleichzeitig bei xjuggler, jeedoo und
+OpenErotik (Suchbegriff änderbar) und zeigt die Treffer mit Bild, Preis und ob sie schon auf
+Wunschliste, im Warenkorb oder gekauft sind – etwa um eine bessere Fassung zu finden.
+Fehlen einem Film die Cover, holt „Cover aus Shop holen“ sie vom gewählten Treffer in den
+Filmordner (nur Admins): von xjuggler und jeedoo `<Titel> - Cover 1 - Front.jpg` und
+`<Titel> - Cover 2 - Back.jpg`, von OpenErotik das ganze Cover als `<Titel> - Covers.jpg`
+(mit Shop-Wasserzeichen). Vorhandene Dateien werden nie überschrieben. Dafür muss die Freigabe
+beschreibbar eingebunden sein.
+
 ## Sensoren und Ereignis
 
 Je Konto: *Wunschliste*, *Wunschliste verfügbar*, *Wunschliste günstiger*, *Warenkorb*, *Bestellt*, *Gekaufte Titel*

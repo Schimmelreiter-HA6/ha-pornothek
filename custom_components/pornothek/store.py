@@ -160,6 +160,22 @@ class Store:
             self._rated = None
         return True
 
+    def refresh_covers(self, root: Path, fid: str) -> None:
+        """Read the pictures of one entry's folder again (after adding covers)."""
+        film = self.local_by_id.get(fid)
+        if film is None or film.get("kind") not in (None, collection.KIND_FILM, collection.KIND_MAG):
+            return
+        folder = root / film.get("dir", film["path"])
+        names = [p.name for p in folder.iterdir()
+                 if p.is_file() and p.suffix.casefold() in collection.IMAGE_EXT]
+        names.sort(key=collection.cover_order)
+        film["covers"] = names[: collection.MAX_IMAGES]
+        film["pictures"] = len(names)
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO local_films VALUES (?, ?)",
+                             (fid, json.dumps(film, ensure_ascii=False)))
+            self._rated = None
+
     def local_cover(self, root: Path, fid: str, n: int) -> Path | None:
         film = self.local_by_id.get(fid)
         if film is None or not 0 <= n < len(film["covers"]):

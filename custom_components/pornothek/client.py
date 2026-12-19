@@ -14,11 +14,13 @@ import aiohttp
 
 from . import parsers
 from .const import (
+    CATALOG_VOD,
     REQUEST_PAUSE,
     SITE_JEEDOO,
     SITE_OPENEROTIK,
     SITE_XJUGGLER,
     SITES,
+    VOD_IMG,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -315,6 +317,54 @@ class SiteClient:
             details = await self._page(f"/product_info.php?products_id={pid}", parsers.oe_product)
             details["images"] = [urljoin(self.base + "/", u) for u in details.get("images") or []]
             return details
+
+    # -------------------------------------------------------------- search
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        """Titles of the shop matching `query`, with the images to fetch as covers."""
+        query = " ".join(query.split())
+        if len(query) < 2:
+            return []
+        async with self._lock:
+            if self.site == SITE_XJUGGLER:
+                rows = await self._page(f"/pornofilme/?search={quote_plus(query)}", parsers.xj_search)
+            elif self.site == SITE_JEEDOO:
+                rows = await self._page(f"/?search={quote_plus(query)}&show_no_offer=1", parsers.jd_search)
+            else:
+                rows = await self._page(
+                    "/advanced_search_result.php?keywords="
+                    + quote_plus(query, encoding="cp1252", errors="replace"),
+                    parsers.oe_search_hits,
+                )
+        out = []
+        for r in rows:
+            pid = r["pid"]
+            if r.get("vod"):
+                key = title_key(CATALOG_VOD, pid)
+                image = f"{VOD_IMG}/600/{pid}_1.jpg"
+                covers: list[tuple[str, str]] = []  # scene stills, not covers
+            elif self.site == SITE_OPENEROTIK:
+                key = title_key(self.catalog, pid)
+                small = urljoin(self.base + "/", r.get("image") or "") if r.get("image") else None
+                image = small
+                # The large picture is the whole folded cover (back, spine, front).
+                covers = [("Covers", re.sub(r"c[fs]1\.jpg$", "cl1.jpg", small))] if small else []
+            else:
+                key = title_key(self.catalog, pid)
+                image = f"{self.img_base}/600/{pid}.jpg"
+                covers = [("Cover 1 - Front", image), ("Cover 2 - Back", f"{self.img_base}/600/{pid}_1.jpg")]
+            out.append({
+                "key": key,
+                "site": self.site,
+                "shop": self.main_shop,
+                "name": r.get("name"),
+                "label": r.get("label"),
+                "actors": r.get("actors"),
+                "price": r.get("price"),
+                "url": urljoin(self.base + "/", r.get("link") or ""),
+                "image": image,
+                "covers": covers,
+            })
+        return out
 
     # ------------------------------------------------------------- actions
     def can_remove(self, shop: str) -> bool:

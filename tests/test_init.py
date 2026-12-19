@@ -374,3 +374,34 @@ async def test_collection_api(hass: HomeAssistant, aioclient_mock, hass_ws_clien
     assert detail["local_quality"] == "gut" and detail["local"][0]["override"] == "gut"
     for entry in hass.config_entries.async_entries(DOMAIN):
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_search_and_fetch_covers(hass: HomeAssistant, aioclient_mock, hass_ws_client, tmp_path) -> None:
+    from tests.test_collection import _film, _probe
+
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    root = tmp_path / "Genres"
+    folder = _film(root, "Sahnetausch/Filme/Load Sharing/Load Sharing 2", "a.avi", _probe("mpeg4", 900))
+    hub = hass.data[DOMAIN]
+    hub.local_root = root
+    await hub.scan_collection()
+    film = hub.store.local[0]
+    aioclient_mock.get(f"{XJ}/pornofilme/?search=Load+Sharing+2", text=fx("xj_wishlist_1.html"))
+    aioclient_mock.get(re.compile(r"img1\.xjuggler\.de/600/\d+\.jpg"), content=JPEG, headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(re.compile(r"img1\.xjuggler\.de/600/\d+_1\.jpg"), content=JPEG, headers={"Content-Type": "image/jpeg"})
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "pornothek/search", "query": "Load Sharing 2"})
+    hits = (await ws.receive_json())["result"]["hits"]
+    assert hits and hits[0]["key"].startswith("xj-") and hits[0]["can_cover"] and "covers" not in hits[0]
+    await ws.send_json({"id": 2, "type": "pornothek/fetch_covers", "film": film["id"], "key": hits[0]["key"]})
+    res = (await ws.receive_json())["result"]
+    assert res["written"] == ["Load Sharing 2 - Cover 1 - Front.jpg", "Load Sharing 2 - Cover 2 - Back.jpg"]
+    assert (folder / "Load Sharing 2 - Cover 1 - Front.jpg").read_bytes() == JPEG
+    assert hub.store.local_by_id[film["id"]]["covers"][0] == "Load Sharing 2 - Cover 1 - Front.jpg"
+    # Nothing is overwritten.
+    await ws.send_json({"id": 3, "type": "pornothek/fetch_covers", "film": film["id"], "key": hits[0]["key"]})
+    assert (await ws.receive_json())["result"]["written"] == []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        assert await hass.config_entries.async_unload(entry.entry_id)

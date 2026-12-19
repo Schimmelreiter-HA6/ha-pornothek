@@ -751,3 +751,79 @@ def oe_product(html: str) -> dict[str, Any]:
         "genre": facts.get("Genre"),
         "images": images or None,
     }
+
+
+# ------------------------------------------------------------------ search
+def xj_search(html: str) -> list[dict[str, Any]]:
+    """xjuggler search result (Next.js data): one dict per product."""
+    q = next_data(html)
+    if not xj_logged_in(q):
+        raise NotLoggedIn
+    rows = (((q.get("Browsing") or [{}])[0]).get("products") or {}).get("row") or []
+    out = []
+    for r in rows:
+        if not str(r.get("id", "")).isdigit():
+            continue
+        out.append({
+            "pid": int(r["id"]),
+            "name": " ".join(str(r.get("products_name") or "").split()),
+            "label": r.get("products_hersteller") or None,
+            "actors": r.get("products_darsteller") or None,
+            "price": money(r.get("min_preis")),
+            "link": r.get("link"),
+            "images": int(r.get("cover") or 0),
+        })
+    return out
+
+
+def jd_search(html: str) -> list[dict[str, Any]]:
+    """jeedoo search result grid: DVDs and stream/download titles."""
+    soup = _soup(html)
+    if not jd_logged_in(soup):
+        raise NotLoggedIn
+    out = []
+    for item in soup.select(".listing-grid .item"):
+        # Logged in, the link sits inside a div.item (wishlist heart next to it).
+        a = item if item.name == "a" else item.find("a", href=True)
+        if a is None:
+            continue
+        href = a.get("href") or ""
+        m = re.search(r"/product/(\d+)", href)
+        vod = re.search(r"vod_\w*?_?(\d+)", href)
+        if not m and not vod:
+            continue
+        title = a.select_one("span.truncate")
+        spans = a.find_all("span", recursive=False)
+        name = _txt(title) if title else _txt(spans[1]) if len(spans) > 1 else _txt(a)
+        price = a.select_one("strong")
+        out.append({
+            "pid": int((m or vod).group(1)),
+            "vod": bool(vod and not m),
+            "name": name,
+            "label": None,
+            "price": money(_txt(price)) if price else None,
+            "link": href,
+        })
+    return out
+
+
+def oe_search_hits(html: str) -> list[dict[str, Any]]:
+    """OpenErotik search result list with price and cover image."""
+    soup = _soup(html)
+    out = []
+    for box in soup.select("div.product-listing"):
+        a = box.select_one("a.itemTitle")
+        pid = _oe_id(a.get("href")) if a else None
+        if pid is None:
+            continue
+        name, label = split_label(a.get("title") or "")
+        img = box.select_one("img[data-src]")
+        out.append({
+            "pid": pid,
+            "name": name or _txt(a),
+            "label": label,
+            "price": _oe_price(box),
+            "link": a.get("href"),
+            "image": img.get("data-src") if img else None,
+        })
+    return out

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -81,6 +82,56 @@ class Hub:
         await self.rebuild()
         _LOGGER.info("Collection read: %s films", len(films))
         return len(films)
+
+    async def search(self, query: str) -> list[dict[str, Any]]:
+        """Search all shops at once; a shop that fails is left out."""
+        clients = {c.client.site: c.client for c in self.coordinators.values()}
+        results = await asyncio.gather(
+            *(c.search(query) for c in clients.values()), return_exceptions=True
+        )
+        hits: list[dict[str, Any]] = []
+        for site, res in zip(clients, results, strict=True):
+            if isinstance(res, BaseException):
+                _LOGGER.warning("Search on %s failed: %s", site, res)
+                continue
+            hits += res
+        return hits
+
+    async def fetch_covers(self, fid: str, key: str) -> list[str]:
+        """Store the cover pictures of shop title `key` in the folder of a
+        collection entry, named like the owner's own scans. Existing files
+        are kept."""
+        film = self.store.local_by_id.get(fid)
+        catalog, _, raw = key.partition("-")
+        client = self._client_for(catalog)
+        if film is None or client is None or not raw.isdigit() or catalog == CATALOG_VOD:
+            return []
+        pid = int(raw)
+        if catalog == CATALOG_OE:
+            details = await client.product(pid)
+            urls = details.get("images") or []
+            covers = [("Covers", urls[0])] if urls else []
+        else:
+            img = client.img_base
+            covers = [("Cover 1 - Front", f"{img}/600/{pid}.jpg"),
+                      ("Cover 2 - Back", f"{img}/600/{pid}_1.jpg")]
+        folder = self.local_root / film.get("dir", film["path"])
+        title = re.sub(r'[\\/:*?"<>|]', "_", film["title"]).strip(" .")
+        written = []
+        for role, url in covers:
+            target = folder / f"{title} - {role}.jpg"
+            if await self.run(target.exists):
+                continue
+            data = await client.image(url)
+            if not data or len(data) < MIN_IMAGE_BYTES or (
+                    catalog == CATALOG_OE and await self.run(is_placeholder, data)):
+                continue
+            await self.run(_write, target, data)
+            written.append(target.name)
+        if written:
+            await self.run(self.store.refresh_covers, self.local_root, fid)
+            await self.rebuild()
+        return written
 
     async def set_quality(self, fid: str, value: str | None) -> bool:
         ok = await self.run(self.store.set_override, fid, value)

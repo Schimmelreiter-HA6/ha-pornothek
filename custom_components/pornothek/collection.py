@@ -134,7 +134,7 @@ def parse_folder(name: str) -> tuple[str, str | None, list[str]]:
     return title or name, year, tags
 
 
-def _cover_order(name: str) -> tuple[int, str]:
+def cover_order(name: str) -> tuple[int, str]:
     low = name.casefold()
     for i, word in enumerate(("front", "cover 1", "back", "cover 2", "covers", "cover")):
         if word in low:
@@ -245,7 +245,7 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
         if not rel.parts:
             continue
         kind = kind_of(rel.parts)
-        images.sort(key=_cover_order if kind in (KIND_FILM, KIND_CLIP) else str.casefold)
+        images.sort(key=cover_order if kind in (KIND_FILM, KIND_CLIP) else str.casefold)
         base = {
             "genre": rel.parts[0],
             "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
@@ -315,7 +315,7 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
         vids.append(v)
     if not vids:
         return None
-    pics.sort(key=_cover_order)
+    pics.sort(key=cover_order)
     kind = kind_of(rel.parts)
     base = {
         "genre": rel.parts[0],
@@ -436,6 +436,7 @@ def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
         "genre": film["genre"],
         "sub": film["sub"],
         "folder": film["folder"],
+        "title": film["title"],
         "year": film["year"],
         "tags": film["tags"],
         **rating,
