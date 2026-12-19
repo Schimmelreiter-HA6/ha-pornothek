@@ -171,6 +171,8 @@ def test_site_rips_and_collections_are_clips(tmp_path):
     _film(root, "Star-Nutten/Annette Schwarz/Filme/Der Film", "f.avi", _probe("mpeg4", 2000))
     _film(root, "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12", "t.avi", _probe("mpeg4", 2000))
     _film(root, "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12/Extras", "e.avi", _probe("mpeg4", 2000))
+    _film(root, "Jungfotzen/Filme/Barely Legal/Barely Legal POV/Barely Legal POV 14", "b.avi", _probe("mpeg4", 2000))
+    _film(root, "Dicke Titten/Filme/Massive Boobs/Massive Boobs 03/Massive Boobs 03", "m.mp4", _probe("h264", 2000))
     kinds = {f["path"]: f["kind"] for f in col.scan(root)}
     assert kinds == {
         "Sites/xHamster/users/-gregory": "clip",
@@ -181,6 +183,8 @@ def test_site_rips_and_collections_are_clips(tmp_path):
         "Star-Nutten/Annette Schwarz/Filme/Der Film": "film",
         "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12": "film",  # episode of a series
         "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12/Extras": "clip",
+        "Jungfotzen/Filme/Barely Legal/Barely Legal POV/Barely Legal POV 14": "film",  # series in a series
+        "Dicke Titten/Filme/Massive Boobs/Massive Boobs 03/Massive Boobs 03": "clip",  # copying slip
     }
 
 
@@ -259,8 +263,11 @@ def test_copied_discs_are_one_film(tmp_path):
     _film(root, f"{base}/BDMV/STREAM", "00001.m2ts", _probe("h264", 20000), size=5000)
     _film(root, f"{base}/BDMV/STREAM", "00002.m2ts", _probe("h264", 300), size=100)
     _film(root, "X/Filme/DVD-Film/VIDEO_TS", "VTS_01_1.VOB", _probe("mpeg2video", 6000))
+    _film(root, "Y/Filme/Cum On My Face 7/DCUM07/VIDEO_TS", "VTS_01_1.VOB", _probe("mpeg2video", 6000))
     found = {f["path"]: f for f in col.scan(root)}
-    assert set(found) == {base, "X/Filme/DVD-Film"}
+    assert set(found) == {base, "X/Filme/DVD-Film", "Y/Filme/Cum On My Face 7/DCUM07"}
+    wrapped = found["Y/Filme/Cum On My Face 7/DCUM07"]
+    assert wrapped["kind"] == "film" and wrapped["title"] == "Cum On My Face 7"
     bd = found[base]
     assert bd["kind"] == "film" and bd["disc"] and len(bd["videos"]) == 2
     assert bd["title"] == "Like Sister Like Slut" and col.rate(bd)["quality"] == "gut"

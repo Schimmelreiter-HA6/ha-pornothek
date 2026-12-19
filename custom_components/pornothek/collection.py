@@ -60,6 +60,7 @@ IGNORED_DIRS = {"$sbv$"}
 # A film cut into scenes: "Load Sharing 2 (Split Scenes)", "… - Split Scenes",
 # "(HD Split Scenes)", "(WEB-DL, SPLIT SCENES)"; one entry for all its scenes,
 # also when every scene lies in a folder of its own.
+_DISC_LABEL = re.compile(r"[A-Z0-9_\- ]+")  # volume labels are written in capitals
 DISC_DIRS = {"bdmv", "video_ts"}  # a copied disc: one film, its main stream counts
 SPLIT_RE = re.compile(r"split[ _-]?scenes", re.IGNORECASE)
 
@@ -77,6 +78,11 @@ def film_place(parts: tuple[str, ...]) -> bool:
     if len(low) >= 2 and low[-2] == "filme":
         return True
     if len(low) >= 3 and low[-3] == "filme":
+        return True
+    # A series within a series: Filme/Barely Legal/Barely Legal POV/Barely Legal POV 14.
+    # The episode carries the name of its series; a folder named like its parent
+    # (Massive Boobs 03/Massive Boobs 03) or an odd one (Sex Hospital 1/x) does not count.
+    if len(low) >= 4 and low[-4] == "filme" and low[-1] != low[-2] and low[-1].startswith(low[-2]):
         return True
     return low[0] in FILM_ROOT_GENRES and len(low) in (2, 3)
 
@@ -389,12 +395,23 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
         return None
     pics.sort(key=cover_order)
     kind = kind_of(rel.parts)
+    name, place = rel.parts[-1], film_place(rel.parts)
+    if disc and len(rel.parts) > 2 and _DISC_LABEL.fullmatch(name) and film_place(rel.parts[:-1]):
+        # A disc label folder (DCUM07, PPG47, BRIDESMAIDS_BD, CD1) below the film.
+        name = rel.parts[-2]
+    elif disc and not place:
+        # Disc copies often sit in a folder of their own below the film
+        # (Cum On My Face 7/DCUM07/VIDEO_TS): the film is the nearest folder above.
+        for k in range(len(rel.parts) - 1, 1, -1):
+            if film_place(rel.parts[:k]):
+                name, place = rel.parts[k - 1], True
+                break
     base = {
         "genre": rel.parts[0],
         "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
-        "kind": KIND_FILM if kind == KIND_FILM and film_place(rel.parts) else KIND_CLIP,
+        "kind": KIND_FILM if kind == KIND_FILM and place else KIND_CLIP,
     }
-    entry = _entry(rel, rel.parts[-1], base, vids, pics)
+    entry = _entry(rel, name, base, vids, pics)
     entry["scenes"] = not disc
     entry["disc"] = disc
     return entry
