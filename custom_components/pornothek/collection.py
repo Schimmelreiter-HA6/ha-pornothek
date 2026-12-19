@@ -60,7 +60,25 @@ IGNORED_DIRS = {"$sbv$"}
 # A film cut into scenes: "Load Sharing 2 (Split Scenes)", "… - Split Scenes",
 # "(HD Split Scenes)", "(WEB-DL, SPLIT SCENES)"; one entry for all its scenes,
 # also when every scene lies in a folder of its own.
+DISC_DIRS = {"bdmv", "video_ts"}  # a copied disc: one film, its main stream counts
 SPLIT_RE = re.compile(r"split[ _-]?scenes", re.IGNORECASE)
+
+
+# Genres whose films lie directly in the genre folder (no "Filme" folder);
+# in the owner's "Filme" tree they are linked to the genre folder itself.
+FILM_ROOT_GENRES = {"ggg - 666 - jt - sexbox"}
+
+
+def film_place(parts: tuple[str, ...]) -> bool:
+    """A film lies directly in a "Filme" folder, or one level deeper as an
+    episode of a series (Filme/Teeny-Exzesse/<episode>). Videos anywhere
+    else are clips, e.g. scene variants in a performer's folder."""
+    low = [p.casefold() for p in parts]
+    if len(low) >= 2 and low[-2] == "filme":
+        return True
+    if len(low) >= 3 and low[-3] == "filme":
+        return True
+    return low[0] in FILM_ROOT_GENRES and len(low) in (2, 3)
 
 
 def kind_of(parts: tuple[str, ...]) -> str:
@@ -81,7 +99,7 @@ _RANK = {BROKEN: 0, WEAK: 1, UNKNOWN: 2, GOOD: 3}
 # Folder tags that always mean a poor copy.
 WEAK_TAGS = {"lq", "lq english dub", "tv-rip", "tv rip"}
 _TAG_RE = re.compile(
-    r"^(lq.*|tv-?rip|web-?rip|fr web-?rip|webrip|dvd-?rip|hd|wmv|"
+    r"^(lq.*|bd|dvd|blu-?ray|tv-?rip|web-?rip|fr web-?rip|webrip|dvd-?rip|hd|wmv|"
     r"alternative version( \d+)?|english dub|german dub|.*split[ _-]?scenes.*)$",
     re.IGNORECASE,
 )
@@ -275,8 +293,9 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
             elif ext in BOOK_EXT:
                 books.append(e)
         rel = folder.relative_to(root)
-        if rel.parts and SPLIT_RE.search(rel.parts[-1]):
-            split = _split_film(folder, rel, videos, images, subdirs)
+        disc = any(d.name.casefold() in DISC_DIRS for d in subdirs)
+        if rel.parts and (disc or SPLIT_RE.search(rel.parts[-1])):
+            split = _split_film(folder, rel, videos, images, subdirs, disc)
             if split:
                 out.append(split)
                 continue
@@ -302,7 +321,8 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
                     vids.append(_video(v, v.name + SIDECAR in names))
                 except OSError:
                     continue
-            if kind == KIND_FILM and sum(not v["upscaled"] for v in vids) >= CLIP_FOLDER_VIDEOS:
+            if kind == KIND_FILM and (not film_place(rel.parts)
+                                      or sum(not v["upscaled"] for v in vids) >= CLIP_FOLDER_VIDEOS):
                 base = {**base, "kind": KIND_CLIP}
             if vids:
                 out.append(_entry(rel, rel.parts[-1], base, vids, images))
@@ -325,8 +345,9 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
 
 
 def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
-                subdirs: list) -> dict[str, Any] | None:
-    """All scenes below a split-scenes folder as one film."""
+                subdirs: list, disc: bool = False) -> dict[str, Any] | None:
+    """All scenes below a split-scenes folder as one film; likewise the
+    streams of a DVD or Blu-ray copied with its VIDEO_TS/BDMV folder."""
     found: list[tuple[str, os.DirEntry, bool]] = []
     pics = list(images)
     for v in videos:
@@ -371,10 +392,11 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
     base = {
         "genre": rel.parts[0],
         "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
-        "kind": KIND_CLIP if kind == KIND_CLIP else KIND_FILM,
+        "kind": KIND_FILM if kind == KIND_FILM and film_place(rel.parts) else KIND_CLIP,
     }
     entry = _entry(rel, rel.parts[-1], base, vids, pics)
-    entry["scenes"] = True
+    entry["scenes"] = not disc
+    entry["disc"] = disc
     return entry
 
 
@@ -429,6 +451,8 @@ def rate(film: dict[str, Any], override: str | None = None) -> dict[str, Any]:
         return {"quality": None, "auto_quality": None, "override": None, "decode_pending": False,
                 "reason": f"{film.get('pictures', 0)} Bilder" if film.get("pictures") else "Datei"}
     vids = [v for v in film["videos"] if not v.get("upscaled")] or film["videos"]
+    if film.get("disc"):  # menus and extras do not count, the main stream does
+        vids = [max(vids, key=lambda v: v.get("size") or 0)]
     rated = [_rate_video(v) for v in vids]
     if film.get("kind") == KIND_CLIP and len(rated) > 1:
         tally = {q: sum(r[0] == q for r in rated) for q in QUALITIES}

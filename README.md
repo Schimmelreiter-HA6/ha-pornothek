@@ -75,8 +75,8 @@ Genre-Ordner `Zoophilia` und die Versionsordner `$SBV$` von SyncBack Pro werden 
 
 | Art | Eintrag |
 |---|---|
-| Filme | jeder Ordner, der direkt Videodateien enthält; ein Ordner mit „Split Scenes“ im Namen ist ein Film, auch wenn seine Szenen in Unterordnern liegen |
-| Clips | jeder Ordner mit Videodateien unterhalb eines `Clips`-, `Sites`- oder `unsortiert`-Ordners, und jeder Ordner mit fünf oder mehr einzelnen Videos |
+| Filme | ein Ordner mit Videodateien direkt in einem `Filme`-Ordner, oder eine Ebene tiefer als Folge einer Serie (`Filme/Teeny-Exzesse/<Folge>`); bei `GGG - 666 - JT - SexBox` direkt im Genre. Ein Ordner mit „Split Scenes“ im Namen ist ein Film, auch wenn seine Szenen in Unterordnern liegen; ebenso eine kopierte DVD/Blu-ray (`VIDEO_TS`/`BDMV`), deren Hauptfilm für die Bewertung zählt |
+| Clips | alle anderen Ordner mit Videodateien, z. B. unter `Clips`, `Sites` oder `unsortiert`, Szenen-Varianten im Ordner einer Darstellerin, und jeder Ordner mit fünf oder mehr einzelnen Videos |
 | Bilder | jeder Ordner mit Bildern unterhalb eines `Bilder`-Ordners |
 | Magazine | jeder Ordner mit Seiten-Scans und jede PDF-/Comic-Datei unterhalb von `eBooks`, `Magazine` oder `Comics` |
 

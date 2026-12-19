@@ -168,13 +168,19 @@ def test_site_rips_and_collections_are_clips(tmp_path):
         (many / f"{n}.wmv").write_bytes(b"x")
     _film(root, "Fettes Fickfleisch/unsortiert", "u.wmv", _probe("wmv3", 2000))
     _film(root, "Star-Nutten/Vivian Schmitt/Von Lust getrieben", "v.avi", _probe("mpeg4", 2000))
+    _film(root, "Star-Nutten/Annette Schwarz/Filme/Der Film", "f.avi", _probe("mpeg4", 2000))
+    _film(root, "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12", "t.avi", _probe("mpeg4", 2000))
+    _film(root, "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12/Extras", "e.avi", _probe("mpeg4", 2000))
     kinds = {f["path"]: f["kind"] for f in col.scan(root)}
     assert kinds == {
         "Sites/xHamster/users/-gregory": "clip",
         "Gesichtsbesamung/Sites/SpermCocktail": "clip",
         "Fettes Fickfleisch/Sammlung": "clip",
         "Fettes Fickfleisch/unsortiert": "clip",
-        "Star-Nutten/Vivian Schmitt/Von Lust getrieben": "film",
+        "Star-Nutten/Vivian Schmitt/Von Lust getrieben": "clip",  # scene variants of a performer
+        "Star-Nutten/Annette Schwarz/Filme/Der Film": "film",
+        "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12": "film",  # episode of a series
+        "Klassiker (DE 1990)/Filme/Teeny-Exzesse/Teeny-Exzesse 12/Extras": "clip",
     }
 
 
@@ -245,3 +251,16 @@ def test_magazine_pages(tmp_path):
     fid = found["Heft"]["id"]
     assert store.local_cover(root, fid, 1) == pdf and store.page_of(fid, 1) == 2
     store.close()
+
+
+def test_copied_discs_are_one_film(tmp_path):
+    root = tmp_path / "Genres"
+    base = "Normale Fickerei/Filme/Like Sister Like Slut (BD)"
+    _film(root, f"{base}/BDMV/STREAM", "00001.m2ts", _probe("h264", 20000), size=5000)
+    _film(root, f"{base}/BDMV/STREAM", "00002.m2ts", _probe("h264", 300), size=100)
+    _film(root, "X/Filme/DVD-Film/VIDEO_TS", "VTS_01_1.VOB", _probe("mpeg2video", 6000))
+    found = {f["path"]: f for f in col.scan(root)}
+    assert set(found) == {base, "X/Filme/DVD-Film"}
+    bd = found[base]
+    assert bd["kind"] == "film" and bd["disc"] and len(bd["videos"]) == 2
+    assert bd["title"] == "Like Sister Like Slut" and col.rate(bd)["quality"] == "gut"
