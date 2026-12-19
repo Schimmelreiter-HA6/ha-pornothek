@@ -160,11 +160,20 @@ class Store:
             self._rated = None
         return True
 
+    def page_of(self, fid: str, n: int) -> int | None:
+        film = self.local_by_id.get(fid)
+        if film is None or not 0 <= n < len(film["covers"]):
+            return None
+        name = film["covers"][n]
+        return int(name[len(collection.PAGE_MARK):]) if name.startswith(collection.PAGE_MARK) else None
+
     def refresh_covers(self, root: Path, fid: str) -> None:
         """Read the pictures of one entry's folder again (after adding covers)."""
         film = self.local_by_id.get(fid)
         if film is None or film.get("kind") not in (None, collection.KIND_FILM, collection.KIND_MAG):
             return
+        if film.get("dir", film["path"]) != film["path"]:
+            return  # a single file (PDF): its pages are its covers
         folder = root / film.get("dir", film["path"])
         names = [p.name for p in folder.iterdir()
                  if p.is_file() and p.suffix.casefold() in collection.IMAGE_EXT]
@@ -177,10 +186,14 @@ class Store:
             self._rated = None
 
     def local_cover(self, root: Path, fid: str, n: int) -> Path | None:
+        """File of cover `n`; for a PDF/EPUB that is the file (see page_of)."""
         film = self.local_by_id.get(fid)
         if film is None or not 0 <= n < len(film["covers"]):
             return None
-        return root / film.get("dir", film["path"]) / film["covers"][n]
+        name = film["covers"][n]
+        if name.startswith(collection.PAGE_MARK):
+            return root / film["path"]  # a page of the file itself
+        return root / film.get("dir", film["path"]) / name
 
     def close(self) -> None:
         with self._lock:

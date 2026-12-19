@@ -14,9 +14,10 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Schimmelreiter/ha-pornothek/issues",
   "requirements": [
-    "beautifulsoup4>=4.12"
+    "beautifulsoup4>=4.12",
+    "pypdfium2>=4.30"
   ],
-  "version": "0.6.0",
+  "version": "0.6.1",
   "after_dependencies": [
     "frontend"
   ]

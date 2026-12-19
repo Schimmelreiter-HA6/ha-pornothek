@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -25,6 +27,7 @@ from .const import (
 from .store import valid_key
 
 SIGN_FOR = timedelta(hours=24)
+_LOGGER = logging.getLogger(__name__)
 
 
 class CoverView(HomeAssistantView):
@@ -66,7 +69,34 @@ class LocalCoverView(HomeAssistantView):
         path = hub.store.local_cover(hub.local_root, fid, int(num))
         if path is None or not await self.hass.async_add_executor_job(path.is_file):
             raise web.HTTPNotFound
-        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+        page = hub.store.page_of(fid, int(num))
+        if page is None:
+            return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+        data = await self.hass.async_add_executor_job(_page_image, path, fid, page)
+        if data is None:
+            raise web.HTTPNotFound
+        return web.Response(body=data, content_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=604800"})
+
+
+PAGE_CACHE = Path("/tmp/pornothek-seiten")  # not in backups, rebuilt after a restart
+
+
+def _page_image(path: Path, fid: str, page: int) -> bytes | None:
+    """Rendered page of a PDF/EPUB, cached by file size and time."""
+    st = path.stat()
+    cached = PAGE_CACHE / f"{fid}-{page}-{st.st_size}-{int(st.st_mtime)}.jpg"
+    if cached.is_file():
+        return cached.read_bytes()
+    try:
+        data = collection.render_page(path, page)
+    except Exception:  # noqa: BLE001 - a broken file shows no picture
+        _LOGGER.debug("Page %s of %s not rendered", page, path, exc_info=True)
+        return None
+    if data:
+        PAGE_CACHE.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(data)
+    return data
 
 
 def _sign(hass: HomeAssistant, connection, key: str, count: int, base: str = COVER_URL) -> list[str]:

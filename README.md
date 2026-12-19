@@ -102,7 +102,7 @@ Filme werden Shop-Titeln zugeordnet, wenn alle Wörter des Ordnernamens im Shop-
 der Shop-Titel nur Label- oder Füllwörter hinzufügt („Color Climax Bestsellers Video 236“ =
 „Bestsellers 236“). Zugeordnet werden nur Filme und Magazine, nicht aus `Sites`. Liegt ein Titel lokal in guter
 Qualität vor und steht er noch auf einer Wunschliste oder im Warenkorb, gilt er als doppelt.
-Magazine zählen ohne Bewertung als vorhanden. Die Karte zeigt mit `status: lokal` die Sammlung nach
+Magazine zählen ohne Bewertung als vorhanden. Als Bilder zeigt die Karte ihre ersten beiden Seiten: bei Scan-Ordnern die Dateien mit den niedrigsten Seitennummern, bei PDF, EPUB und CBZ die ersten beiden Seiten der Datei (gerendert beim Anzeigen, zwischengespeichert in `/tmp`). Die Karte zeigt mit `status: lokal` die Sammlung nach
 Art (mehrere gleichzeitig wählbar), Genre und Bewertung; optional `kinds: [film, clip, bilder, magazin]`
 und `genre: <Ordner>` als Vorbelegung.
 

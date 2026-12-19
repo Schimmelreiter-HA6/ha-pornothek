@@ -208,3 +208,40 @@ def test_syncback_versions_ignored(tmp_path):
     found = col.scan(root)
     assert sorted(f["title"] for f in found) == ["GGG - 321 Sperma ist meins", "Y"]
     assert len(next(f for f in found if f["title"] == "Y")["videos"]) == 1
+
+
+def test_magazine_pages(tmp_path):
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    root = tmp_path / "Genres"
+    mag = root / "eBooks" / "Klassiker" / "Supersex" / "Supersex 105"
+    mag.mkdir(parents=True)
+    for n in (10, 2, 1, 3):
+        (mag / f"supersex_{n}.jpg").write_bytes(b"j")
+    pages = [Image.new("RGB", (400, 600), c) for c in ("red", "green", "blue")]
+    pdf = root / "eBooks" / "Heft.pdf"
+    pages[0].save(pdf, "PDF", save_all=True, append_images=pages[1:])
+    cbz = root / "eBooks" / "Comic.cbz"
+    with zipfile.ZipFile(cbz, "w") as z:
+        for n, im in ((2, pages[1]), (10, pages[2]), (1, pages[0])):
+            buf = io.BytesIO()
+            im.save(buf, "JPEG")
+            z.writestr(f"p{n}.jpg", buf.getvalue())
+    found = {f["title"]: f for f in col.scan(root)}
+    assert found["Supersex 105"]["covers"] == ["supersex_1.jpg", "supersex_2.jpg"]
+    assert found["Supersex 105"]["pictures"] == 4
+    assert found["Heft"]["covers"] == ["#seite1", "#seite2"]
+    first = Image.open(io.BytesIO(col.render_page(pdf, 1)))
+    assert max(first.size) == 900 and first.getpixel((10, 10))[0] > 200  # red
+    assert col.render_page(pdf, 4) is None
+    second = Image.open(io.BytesIO(col.render_page(cbz, 2)))
+    assert second.getpixel((10, 10))[1] > 100  # p2 is green
+
+    store = Store(tmp_path / "data")
+    store.save_local(list(found.values()))
+    fid = found["Heft"]["id"]
+    assert store.local_cover(root, fid, 1) == pdf and store.page_of(fid, 1) == 2
+    store.close()

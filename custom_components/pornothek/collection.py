@@ -37,6 +37,9 @@ VIDEO_EXT = {
 }
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 BOOK_EXT = {".pdf", ".cbz", ".cbr", ".epub", ".djvu"}
+PAGE_EXT = {".pdf", ".cbz", ".epub"}  # first pages can be shown
+PAGE_MARK = "#seite"
+MAG_PAGES = 2  # a magazine shows its first two pages
 MAX_IMAGES = 12  # pictures kept per entry for the slideshow
 
 # What an entry is, from the folders above it.
@@ -132,6 +135,47 @@ def parse_folder(name: str) -> tuple[str, str | None, list[str]]:
             break
         title = title[: m.start()].rstrip()
     return title or name, year, tags
+
+
+def natural_key(name: str) -> list:
+    """'seite_2' before 'seite_10': numbers compare as numbers."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", name.casefold()) if t]
+
+
+def render_page(path: Path, n: int, max_side: int = 900) -> bytes | None:
+    """Page `n` (from 1) of a PDF, or picture `n` of an EPUB/CBZ, as JPEG."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    ext = path.suffix.casefold()
+    if ext == ".pdf":
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            if n > len(pdf):
+                return None
+            page = pdf[n - 1]
+            w, h = page.get_size()
+            img = page.render(scale=max_side / max(w, h, 1)).to_pil()
+        finally:
+            pdf.close()
+    else:
+        import zipfile
+
+        with zipfile.ZipFile(path) as z:
+            names = [i for i in z.namelist() if os.path.splitext(i)[1].casefold() in IMAGE_EXT]
+            cover = [i for i in names if "cover" in i.casefold()]
+            names = cover[:1] + sorted((i for i in names if i not in cover[:1]), key=natural_key)
+            if n > len(names):
+                return None
+            img = Image.open(BytesIO(z.read(names[n - 1])))
+            img.load()
+        img.thumbnail((max_side, max_side))
+    buf = BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=85)
+    return buf.getvalue()
 
 
 def cover_order(name: str) -> tuple[int, str]:
@@ -245,7 +289,7 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
         if not rel.parts:
             continue
         kind = kind_of(rel.parts)
-        images.sort(key=cover_order if kind in (KIND_FILM, KIND_CLIP) else str.casefold)
+        images.sort(key=cover_order if kind in (KIND_FILM, KIND_CLIP) else natural_key)
         base = {
             "genre": rel.parts[0],
             "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
@@ -266,10 +310,17 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
             out.append(_entry(rel, rel.parts[-1], base, [], images))
         elif kind == KIND_MAG:
             if images:
-                out.append(_entry(rel, rel.parts[-1], base, [], images))
+                mag = _entry(rel, rel.parts[-1], base, [], images)
+                mag["covers"] = images[:MAG_PAGES]  # the pages with the lowest numbers
+                out.append(mag)
             for b in books:
-                out.append(_entry(rel / b.name, Path(b.name).stem, {**base, "sub": " / ".join(
-                    p for p in rel.parts[1:]) if len(rel.parts) > 1 else ""}, [], [], b.name))
+                book = _entry(rel / b.name, Path(b.name).stem, {**base, "sub": " / ".join(
+                    p for p in rel.parts[1:]) if len(rel.parts) > 1 else ""}, [], [], b.name)
+                if os.path.splitext(b.name)[1].casefold() in PAGE_EXT:
+                    # First pages, rendered from the file when the card asks for them.
+                    book["covers"] = [f"{PAGE_MARK}{n}" for n in range(1, MAG_PAGES + 1)]
+                    book["pictures"] = MAG_PAGES
+                out.append(book)
     return out
 
 
