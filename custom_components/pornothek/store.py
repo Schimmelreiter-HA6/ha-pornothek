@@ -164,7 +164,7 @@ class Store:
         film = self.local_by_id.get(fid)
         if film is None or not 0 <= n < len(film["covers"]):
             return None
-        return root / film["path"] / film["covers"][n]
+        return root / film.get("dir", film["path"]) / film["covers"][n]
 
     def close(self) -> None:
         with self._lock:
@@ -439,6 +439,7 @@ class Store:
             entry["genres"] = []
             entry["local_quality"] = None
             entry["local_images"] = None
+            entry["kinds"] = []
             index.append(entry)
             for k in keys:
                 by_key[k] = entry
@@ -477,7 +478,9 @@ class Store:
             rating = summ
             hits: list[int] = []
             keys = [t for t in toks if t not in collection.STOP_WORDS]
-            if film["genre"].casefold() in collection.NO_MATCH_GENRES:
+            kind = film.get("kind", collection.KIND_FILM)
+            if (film["genre"].casefold() in collection.NO_MATCH_GENRES
+                    or kind not in (collection.KIND_FILM, collection.KIND_MAG)):
                 keys = []
             if keys:
                 rarest = min(keys, key=lambda t: len(by_token.get(t, ())))
@@ -485,8 +488,9 @@ class Store:
                         if collection.matches(toks, shop[i][0], shop[i][1])]
             targets = [index[i] for i in hits]
             new_entries = False
-            if not targets and norm(film["title"]) in own:
-                targets = [own[norm(film["title"])]]
+            group = norm(film["title"]) if kind == collection.KIND_FILM else film["id"]
+            if not targets and group in own:
+                targets = [own[group]]
             elif not targets:
                 entry = {
                     "id": film["id"], "keys": [film["id"]], "name": film["title"],
@@ -498,9 +502,10 @@ class Store:
                     "bought_on": None, "in_transit": [], "date": "", "images": 0,
                     "duplicate": False, "dup_reason": None, "local": [], "genres": [],
                     "local_quality": None, "local_images": None, "year": film["year"],
+                    "kinds": [],
                 }
                 targets = [entry]
-                own[norm(film["title"])] = entry
+                own[group] = entry
                 new_entries = True
             for e in targets:
                 by_key.setdefault(film["id"], e)
@@ -509,11 +514,15 @@ class Store:
                     e["status"] = sorted([*e["status"], STATUS_LOCAL])
                 if film["genre"] and film["genre"] not in e["genres"]:
                     e["genres"] = sorted([*e["genres"], film["genre"]])
-                if e["local_quality"] is None or rank[rating["quality"]] > rank[e["local_quality"]]:
+                if kind not in e["kinds"]:
+                    e["kinds"] = sorted([*e["kinds"], kind])
+                if rating["quality"] and (
+                        e["local_quality"] is None or rank[rating["quality"]] > rank[e["local_quality"]]):
                     e["local_quality"] = rating["quality"]
                 if e["local_images"] is None and film["covers"]:
                     e["local_images"] = [film["id"], len(film["covers"])]
-                if (e["local_quality"] == collection.GOOD and not e["duplicate"]
+                owned = e["local_quality"] == collection.GOOD or kind == collection.KIND_MAG
+                if (owned and not e["duplicate"]
                         and set(e["status"]) & {STATUS_WISH, STATUS_CART}):
                     e["duplicate"] = True
                     e["dup_reason"] = "lokal"

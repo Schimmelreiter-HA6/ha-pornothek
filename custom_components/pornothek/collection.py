@@ -36,7 +36,24 @@ VIDEO_EXT = {
     ".m2ts", ".flv", ".divx", ".asf", ".webm", ".3gp",
 }
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
-SKIP_DIRS = {"clips", "bilder", "ebooks", "magazine", "comics"}
+BOOK_EXT = {".pdf", ".cbz", ".cbr", ".epub", ".djvu"}
+MAX_IMAGES = 12  # pictures kept per entry for the slideshow
+
+# What an entry is, from the folders above it.
+KIND_FILM = "film"
+KIND_CLIP = "clip"
+KIND_PICS = "bilder"
+KIND_MAG = "magazin"
+KINDS = [KIND_FILM, KIND_CLIP, KIND_PICS, KIND_MAG]
+_KIND_DIRS = [({"ebooks", "magazine", "comics"}, KIND_MAG), ({"clips"}, KIND_CLIP), ({"bilder"}, KIND_PICS)]
+
+
+def kind_of(parts: tuple[str, ...]) -> str:
+    low = {p.casefold() for p in parts}
+    for names, kind in _KIND_DIRS:
+        if low & names:
+            return kind
+    return KIND_FILM
 SIDECAR = ".pornothek.json"
 
 GOOD = "gut"
@@ -119,9 +136,9 @@ def _read_sidecar(path: Path, size: int) -> dict[str, Any] | None:
     return rec
 
 
-def _video(entry: os.DirEntry) -> dict[str, Any]:
+def _video(entry: os.DirEntry, has_sidecar: bool) -> dict[str, Any]:
     st = entry.stat()
-    rec = _read_sidecar(Path(entry.path + SIDECAR), st.st_size)
+    rec = _read_sidecar(Path(entry.path + SIDECAR), st.st_size) if has_sidecar else None
     stem = Path(entry.name).stem
     out: dict[str, Any] = {
         "file": entry.name,
@@ -158,9 +175,14 @@ def _video(entry: os.DirEntry) -> dict[str, Any]:
 
 
 def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
-    """Walk the collection; blocking, run in an executor."""
+    """Walk the collection; blocking, run in an executor.
+
+    Films and clips: one entry per folder holding videos. Pictures: one entry
+    per folder holding images. Magazines: one entry per folder of page scans
+    and one per PDF/comic file.
+    """
     skip_top = {e.casefold() for e in exclude}
-    films: list[dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     stack = [root]
     while stack:
@@ -174,7 +196,8 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
             entries = list(os.scandir(folder))
         except OSError:
             continue
-        videos, images, subdirs = [], [], []
+        names = {e.name for e in entries}
+        videos, images, books, subdirs = [], [], [], []
         for e in entries:
             if e.name.startswith("."):
                 continue
@@ -189,39 +212,62 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
                 videos.append(e)
             elif ext in IMAGE_EXT:
                 images.append(e.name)
+            elif ext in BOOK_EXT:
+                books.append(e)
         rel = folder.relative_to(root)
         for d in subdirs:
-            if d.name.casefold() in SKIP_DIRS:
-                continue
             if not rel.parts and d.name.casefold() in skip_top:
                 continue
             stack.append(Path(d.path))
-        if not videos or not rel.parts:
+        if not rel.parts:
             continue
-        vids = []
-        for v in sorted(videos, key=lambda e: e.name.casefold()):
-            try:
-                vids.append(_video(v))
-            except OSError:
-                continue
-        if not vids:
-            continue
-        title, year, tags = parse_folder(rel.parts[-1])
-        sub = [p for p in rel.parts[1:-1] if p.casefold() != "filme"]
-        path = rel.as_posix()
-        films.append({
-            "id": film_id(path),
-            "path": path,
+        kind = kind_of(rel.parts)
+        images.sort(key=_cover_order if kind in (KIND_FILM, KIND_CLIP) else str.casefold)
+        base = {
             "genre": rel.parts[0],
-            "sub": " / ".join(sub),
-            "folder": rel.parts[-1],
-            "title": title,
-            "year": year,
-            "tags": tags,
-            "covers": sorted(images, key=_cover_order),
-            "videos": vids,
-        })
-    return films
+            "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
+            "kind": kind,
+        }
+        if videos and kind in (KIND_FILM, KIND_CLIP):
+            vids = []
+            for v in sorted(videos, key=lambda e: e.name.casefold()):
+                try:
+                    vids.append(_video(v, v.name + SIDECAR in names))
+                except OSError:
+                    continue
+            if vids:
+                out.append(_entry(rel, rel.parts[-1], base, vids, images))
+        elif kind == KIND_PICS and images:
+            out.append(_entry(rel, rel.parts[-1], base, [], images))
+        elif kind == KIND_MAG:
+            if images:
+                out.append(_entry(rel, rel.parts[-1], base, [], images))
+            for b in books:
+                out.append(_entry(rel / b.name, Path(b.name).stem, {**base, "sub": " / ".join(
+                    p for p in rel.parts[1:]) if len(rel.parts) > 1 else ""}, [], [], b.name))
+    return out
+
+
+def _entry(rel: Path, name: str, base: dict[str, Any], vids: list, images: list[str],
+           file: str | None = None) -> dict[str, Any]:
+    if file is None and name.casefold() in ("clips", "bilder", "filme") and len(rel.parts) > 1:
+        name = f"{rel.parts[-2]} – {name}"  # loose files in a kind folder
+    title, year, tags = parse_folder(name)
+    path = rel.as_posix()
+    folder = path if file is None else rel.parent.as_posix()
+    return {
+        "id": film_id(path),
+        "path": path,
+        "dir": folder,
+        **base,
+        "folder": name if file is None else file,
+        "title": title,
+        "year": year,
+        "tags": tags,
+        "covers": images[:MAX_IMAGES],
+        "pictures": len(images),
+        "videos": vids,
+    }
 
 
 def signature(film: dict[str, Any]) -> str:
@@ -247,10 +293,19 @@ def _rate_video(v: dict[str, Any]) -> tuple[str, str]:
 
 
 def rate(film: dict[str, Any], override: str | None = None) -> dict[str, Any]:
-    """Rating of a film from its (non-upscaled) videos; worst part counts."""
+    """Rating of a film from its (non-upscaled) videos; worst part counts.
+    A clip folder gets the rating most of its clips have."""
+    if not film["videos"]:  # pictures and magazines have no rating
+        return {"quality": None, "auto_quality": None, "override": None, "decode_pending": False,
+                "reason": f"{film.get('pictures', 0)} Bilder" if film.get("pictures") else "Datei"}
     vids = [v for v in film["videos"] if not v.get("upscaled")] or film["videos"]
     rated = [_rate_video(v) for v in vids]
-    level, reason = min(rated, key=lambda r: _RANK[r[0]])
+    if film.get("kind") == KIND_CLIP and len(rated) > 1:
+        tally = {q: sum(r[0] == q for r in rated) for q in QUALITIES}
+        level = max(tally, key=lambda q: (tally[q], _RANK[q]))
+        reason = ", ".join(f"{n} {q}" for q, n in tally.items() if n) + f" ({len(rated)} Clips)"
+    else:
+        level, reason = min(rated, key=lambda r: _RANK[r[0]])
     if level in (GOOD, UNKNOWN) and any(t.casefold() in WEAK_TAGS for t in film["tags"]):
         level, reason = WEAK, "als " + ", ".join(film["tags"]) + " markiert"
     auto = level
@@ -297,6 +352,7 @@ def matches(local: set[str], shop: set[str] | list[set[str]], allowed: set[str])
 def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": film["id"],
+        "kind": film.get("kind", KIND_FILM),
         "path": film["path"],
         "genre": film["genre"],
         "sub": film["sub"],
@@ -304,5 +360,6 @@ def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
         "year": film["year"],
         "tags": film["tags"],
         **rating,
+        "pictures": film.get("pictures", 0),
         "videos": film["videos"],
     }

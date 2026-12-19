@@ -356,6 +356,8 @@ async def test_collection_api(hass: HomeAssistant, aioclient_mock, hass_ws_clien
     await ws.send_json({"id": 1, "type": "pornothek/titles", "status": ["lokal"], "genre": "Amateure"})
     res = (await ws.receive_json())["result"]
     assert res["total"] == 1 and res["counts"]["genres"] == {"Amateure": 1, "Klassiker": 1}
+    assert res["counts"]["kinds"] == {"film": 1, "clip": 0, "bilder": 0, "magazin": 0}
+    assert "videos" not in res["items"][0]["local"][0]
     assert res["counts"]["quality"]["gut"] == 1 and res["counts"]["quality"]["schwach"] == 0  # within the genre
     item = res["items"][0]
     assert item["local_quality"] == "gut" and item["image_urls"][0].startswith("/api/pornothek/local/")

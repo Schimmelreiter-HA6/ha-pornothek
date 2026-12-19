@@ -3,6 +3,8 @@ const VERSION = "0.5.0";
 const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de" };
 const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik" };
 const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt", lokal: "Lokal" };
+const KINDS = { film: "Filme", clip: "Clips", bilder: "Bilder", magazin: "Magazine" };
+const KIND_ONE = { film: "Film", clip: "Clips", bilder: "Bilder", magazin: "Magazin" };
 const QUALITY = { gut: "gut", schwach: "schwach", defekt: "defekt", unbekannt: "ungeprüft" };
 const OE_DE_WISHLIST = "https://shop.openerotik.de/wishlist.php";
 const SORTS = [
@@ -100,7 +102,7 @@ class PornothekKarten extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._f = { status: "", availability: "all", site: "all", search: "", sort: "date", genre: "all", quality: "all" };
+    this._f = { status: "", availability: "all", site: "all", search: "", sort: "date", genre: "all", quality: "all", kinds: [] };
     this._items = [];
     this._total = 0;
     this._counts = {};
@@ -114,6 +116,7 @@ class PornothekKarten extends HTMLElement {
     if (config.status) this._f.status = config.status;
     if (config.sort) this._f.sort = config.sort;
     if (config.genre) this._f.genre = config.genre;
+    if (Array.isArray(config.kinds)) this._f.kinds = config.kinds.filter((k) => k in KINDS);
     this.style.setProperty("--pt-img-h", `${this._config.image_height}px`);
   }
 
@@ -150,7 +153,7 @@ class PornothekKarten extends HTMLElement {
     root.innerHTML = `<style>${STYLE}</style>
       <div class="bar"><div class="chips" id="status"></div></div>
       <div class="bar"><div class="chips" id="avail"></div></div>
-      <div class="bar" id="localbar"><select id="genre"></select><div class="chips" id="quality"></div></div>
+      <div class="bar" id="localbar"><div class="chips" id="kinds"></div><select id="genre"></select><div class="chips" id="quality"></div></div>
       <div class="bar">
         <div class="grow"><input id="search" type="search" placeholder="Titel, Label, Darsteller suchen"></div>
         <select id="site"><option value="all">Alle Shops</option>${Object.entries(SITE_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
@@ -197,6 +200,7 @@ class PornothekKarten extends HTMLElement {
       site: f.site,
       search: f.search,
       genre: f.genre,
+      kinds: f.status === "lokal" ? f.kinds : [],
       quality: f.quality,
       sort: f.sort,
       offset,
@@ -272,6 +276,16 @@ class PornothekKarten extends HTMLElement {
       if (this._f.genre !== "all" && !(this._f.genre in g))
         sel.insertAdjacentHTML("beforeend", `<option value="${esc(this._f.genre)}">${esc(this._f.genre)} (0)</option>`);
       sel.value = this._f.genre;
+      const kc = c.kinds || {};
+      r.getElementById("kinds").innerHTML = Object.entries(KINDS).map(([k, v]) =>
+        `<button class="chip ${this._f.kinds.includes(k) ? "on" : ""}" data-kind="${k}">${v}<span class="n">${kc[k] ?? ""}</span></button>`).join("");
+      r.querySelectorAll(".chip[data-kind]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const k = b.dataset.kind;
+          const on = this._f.kinds.includes(k) ? this._f.kinds.filter((x) => x !== k) : [...this._f.kinds, k];
+          this._set({ kinds: on });
+        })
+      );
       const q = c.quality || {};
       r.getElementById("quality").innerHTML =
         chip("quality", "all", "Jede Qualität", q.all) +
@@ -331,6 +345,7 @@ class PornothekKarten extends HTMLElement {
     const out = [];
     if (it.duplicate) out.push(`<span class="b dup">${it.dup_reason === "lokal" ? "Doppelt · schon lokal" : "Doppelt"}</span>`);
     if (it.local_quality) out.push(`<span class="b q-${it.local_quality}">Lokal · ${QUALITY[it.local_quality]}</span>`);
+    (it.kinds || []).filter((k) => k !== "film").forEach((k) => out.push(`<span class="b">${KIND_ONE[k]}</span>`));
     if (it.status.includes("wunschliste")) {
       out.push(`<span class="b wish">♥ ${esc(shops(it.wish_shops))}</span>`);
       if (it.cheaper_by && it.available) out.push(`<span class="b down">−${eur(it.cheaper_by)}</span>`);
@@ -377,6 +392,7 @@ class PornothekKarten extends HTMLElement {
     else pics.innerHTML = it.status.length === 1 && it.status[0] === "lokal"
       ? `<div class="nopic">Kein Cover im Ordner</div>`
       : `<div class="nopic">${esc(it.medium || "")}<br>Cover wird noch geladen</div>`;
+    if (!it.image_urls.length && it.status.length === 1 && (it.kinds || []).includes("clip")) pics.innerHTML = `<div class="nopic">Clips ohne Vorschaubild</div>`;
     el.querySelectorAll(".rm").forEach((b) =>
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -404,22 +420,24 @@ class PornothekKarten extends HTMLElement {
 
   _localRow(f) {
     const mins = (s) => (s ? `${Math.round(s / 60)} min` : "");
-    const vids = f.videos.map((v) => {
+    const all = f.videos || [];
+    const vids = all.slice(0, 40).map((v) => {
       const facts = v.checked
         ? [v.width && v.height ? `${v.width}×${v.height}` : "", v.codec, v.kbps ? `${v.kbps} kbit/s` : "", mins(v.duration),
            v.decoded ? (v.decode_errors ? `${v.decode_errors} Fehler` : "fehlerfrei") : "Fehlerprüfung ausstehend"]
         : ["noch nicht geprüft"];
       return `<div class="small">${esc(v.file)}${v.upscaled ? " (KI-Hochskalierung)" : ""}: ${esc(facts.filter(Boolean).join(" · "))}
         ${(v.decode_sample || []).length ? `<br>${v.decode_sample.map(esc).join("<br>")}` : ""}</div>`;
-    }).join("");
+    }).join("") + (all.length > 40 ? `<div class="small">… und ${all.length - 40} weitere</div>` : "") +
+      (f.pictures ? `<div class="small">${f.pictures} Bilder</div>` : "");
     const admin = this._hass.user && this._hass.user.is_admin;
     const btn = (v, label) => `<button class="rm qset" data-film="${esc(f.id)}" data-v="${v}">${label}</button>`;
-    return `<div class="row"><b>${esc(f.genre)}</b>${f.sub ? " · " + esc(f.sub) : ""} · ${esc(f.folder)}<br>
-      <span class="b q-${f.quality}">${QUALITY[f.quality]}</span> ${esc(f.reason || "")}
+    return `<div class="row">${f.kind && f.kind !== "film" ? esc(KIND_ONE[f.kind]) + " · " : ""}<b>${esc(f.genre)}</b>${f.sub ? " · " + esc(f.sub) : ""} · ${esc(f.folder)}<br>
+      ${f.quality ? `<span class="b q-${f.quality}">${QUALITY[f.quality]}</span> ${esc(f.reason || "")}` : `<span class="b">${KIND_ONE[f.kind] || ""}</span>`}
       ${f.override ? ` · von dir festgelegt (automatisch: ${QUALITY[f.auto_quality]})` : ""}
       ${f.decode_pending ? ` · Fehlerprüfung ausstehend` : ""}
       ${vids}
-      ${admin ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
+      ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
   }
 
   async _open(id) {

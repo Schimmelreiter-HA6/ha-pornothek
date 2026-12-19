@@ -62,7 +62,9 @@ def test_scan_and_rating(tmp_path):
     _film(root, "Klassiker (CCC)/Clips/Clip 1", "c.mp4", _probe("h264", 4000))
     _film(root, "Zoophilia/Filme/X", "z.mp4", _probe("h264", 4000))
 
-    films = {f["title"]: f for f in col.scan(root, ["Zoophilia"])}
+    found = col.scan(root, ["Zoophilia"])
+    films = {f["title"]: f for f in found if f["kind"] == "film"}
+    assert {f["title"]: f["kind"] for f in found if f["kind"] != "film"} == {"Clip 1": "clip"}
     assert set(films) == {"Bestsellers 236", "Bestsellers 245", "Bestsellers 231", "Bestsellers 257",
                           "Bestsellers 300", "Ungeprüft"}
     b236 = films["Bestsellers 236"]
@@ -123,3 +125,35 @@ def test_matching_with_brand_and_subtitle():
     # A one-word name only matches that word.
     assert col.matches(col.tokens("Hardcore"), col.shop_variants("Hardcore"), set())
     assert not col.matches(col.tokens("Hardcore"), col.shop_variants("Hardcore Teens"), col.tokens("Hardcore Teens"))
+
+
+def test_kinds(tmp_path):
+    root = tmp_path / "Genres"
+    _film(root, "Dicke Titten/Filme/Film A", "a.mp4", _probe("h264", 3000))
+    clips = _film(root, "Dicke Titten/Clips", "c1.mp4", _probe("h264", 3000))
+    (clips / "c2.wmv").write_bytes(b"x")
+    pics = root / "Dicke Titten" / "Bilder"
+    pics.mkdir(parents=True)
+    for n in range(20):
+        (pics / f"{n:03}.jpg").write_bytes(b"j")
+    mag = root / "eBooks" / "Klassiker" / "Supersex" / "Supersex 105"
+    mag.mkdir(parents=True)
+    (mag / "supersex_01.jpg").write_bytes(b"j")
+    (root / "eBooks" / "Katalog - Cumshots.pdf").write_bytes(b"%PDF")
+    found = {(f["kind"], f["title"]): f for f in col.scan(root)}
+    assert set(found) == {("film", "Film A"), ("clip", "Dicke Titten – Clips"), ("bilder", "Dicke Titten – Bilder"),
+                          ("magazin", "Supersex 105"), ("magazin", "Katalog - Cumshots")}
+    clip = found[("clip", "Dicke Titten – Clips")]
+    assert len(clip["videos"]) == 2 and col.rate(clip)["quality"] in ("gut", "unbekannt")
+    p = found[("bilder", "Dicke Titten – Bilder")]
+    assert p["pictures"] == 20 and len(p["covers"]) == col.MAX_IMAGES and col.rate(p)["quality"] is None
+    assert found[("magazin", "Supersex 105")]["sub"] == "Klassiker / Supersex"
+
+    store = Store(tmp_path / "data")
+    store.save_wishlist("xjuggler", "a", [{"key": "xj-9", "shop": "xjuggler", "name": "Supersex Nr. 105", "label": "Silwa"}])
+    store.save_local(list(found.values()))
+    store.rebuild_index(14)
+    e = store.entry("xj-9")
+    assert e["kinds"] == ["magazin"] and e["duplicate"] and e["dup_reason"] == "lokal"
+    assert store.local_cover(root, p["id"], 0) == pics / "000.jpg"
+    store.close()

@@ -70,9 +70,16 @@ Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com und .de; nur für Admins
 ## Eigene Sammlung
 
 Die Integration liest die eigene Filmsammlung von einer in Home Assistant eingebundenen Freigabe
-(`/media/Pornos/Genres`, eingebunden als Netzwerkspeicher für Medien; nur Lesen nötig). Jeder Ordner,
-der direkt eine Videodatei enthält, gilt als ein Film; Ordner namens `Clips`, `Bilder`, `eBooks`,
-`Magazine` und `Comics` werden übersprungen, der Genre-Ordner `Zoophilia` wird nie gelesen.
+(`/media/Pornos/Genres`, eingebunden als Netzwerkspeicher für Medien; nur Lesen nötig). Der
+Genre-Ordner `Zoophilia` wird nie gelesen. Was ein Eintrag ist, ergibt sich aus den Ordnern darüber:
+
+| Art | Eintrag |
+|---|---|
+| Filme | jeder Ordner, der direkt Videodateien enthält |
+| Clips | jeder Ordner mit Videodateien unterhalb eines `Clips`-Ordners |
+| Bilder | jeder Ordner mit Bildern unterhalb eines `Bilder`-Ordners |
+| Magazine | jeder Ordner mit Seiten-Scans und jede PDF-/Comic-Datei unterhalb von `eBooks`, `Magazine` oder `Comics` |
+
 Die Sammlung wird drei Minuten nach dem Start und dann einmal täglich eingelesen, auf Wunsch sofort
 mit der Aktion `pornothek.scan_collection`.
 
@@ -93,9 +100,11 @@ die Videodateien ändern.
 
 Filme werden Shop-Titeln zugeordnet, wenn alle Wörter des Ordnernamens im Shop-Titel stehen und
 der Shop-Titel nur Label- oder Füllwörter hinzufügt („Color Climax Bestsellers Video 236“ =
-„Bestsellers 236“). Ordner unter `Sites` werden nicht zugeordnet. Liegt ein Titel lokal in guter
+„Bestsellers 236“). Zugeordnet werden nur Filme und Magazine, nicht aus `Sites`. Liegt ein Titel lokal in guter
 Qualität vor und steht er noch auf einer Wunschliste oder im Warenkorb, gilt er als doppelt.
-Die Karte zeigt mit `status: lokal` die Sammlung nach Genre und Bewertung (optional `genre: <Ordner>`).
+Magazine zählen ohne Bewertung als vorhanden. Die Karte zeigt mit `status: lokal` die Sammlung nach
+Art (mehrere gleichzeitig wählbar), Genre und Bewertung; optional `kinds: [film, clip, bilder, magazin]`
+und `genre: <Ordner>` als Vorbelegung.
 
 ## Sensoren und Ereignis
 

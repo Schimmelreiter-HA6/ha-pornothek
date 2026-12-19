@@ -110,6 +110,9 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
     genre = msg.get("genre", "all")
     if genre != "all" and genre not in item.get("genres", ()):
         return False
+    kinds = msg.get("kinds") or []
+    if kinds and not set(kinds) & set(item.get("kinds", ())):
+        return False
     quality = msg.get("quality", "all")
     if quality != "all" and item.get("local_quality") != quality:
         return False
@@ -154,6 +157,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         vol.Optional("search", default=""): str,
         vol.Optional("duplicates", default=False): bool,
         vol.Optional("genre", default="all"): str,
+        vol.Optional("kinds", default=[]): [vol.In(collection.KINDS)],
         vol.Optional("quality", default="all"): vol.In(["all", *collection.QUALITIES]),
         vol.Optional("sort", default="date"): vol.In(list(SORTS)),
         vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
@@ -169,7 +173,7 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     index = hub.store.index
     # Counts for the filter chips, each ignoring its own filter.
     base = {**msg, "status": [], "availability": "all", "duplicates": False,
-            "genre": "all", "quality": "all"}
+            "genre": "all", "quality": "all", "kinds": []}
     pool = [x for x in index if _match(x, base)]
     counts = {"all": len(pool), "doppelt": sum(bool(x.get("duplicate")) for x in pool)}
     for st in STATUSES:
@@ -181,7 +185,11 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     counts["waiting"] = sum(x["waiting"] for x in wish_pool)
     counts["wish_all"] = len(wish_pool)
     # Genres and ratings of the collection, for the 'Lokal' view.
-    local_pool = [x for x in index if x.get("local") and _match(x, {**msg, "genre": "all", "quality": "all"})]
+    local_pool = [x for x in index if x.get("local")
+                  and _match(x, {**msg, "genre": "all", "quality": "all", "kinds": []})]
+    kind_pool = [x for x in local_pool if _match(x, {**msg, "quality": "all", "kinds": []})]
+    counts["kinds"] = {k: sum(k in x["kinds"] for x in kind_pool) for k in collection.KINDS}
+    local_pool = [x for x in local_pool if _match(x, {**msg, "genre": "all", "quality": "all"})]
     genres: dict[str, int] = {}
     for x in local_pool:
         for g in x["genres"]:
@@ -197,6 +205,7 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     page = hits[msg["offset"] : msg["offset"] + msg["limit"]]
     items = [
         {**x, "image_urls": _images(hass, connection, x),
+         "local": [_lean(f) for f in x.get("local", ())],
          "removable": [list(r) for r in x["wish_rows"] if _can_remove(hub, r[0])]}
         for x in page
     ]
@@ -205,6 +214,13 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         {"version": hub.store.version, "total": len(hits), "items": items, "counts": counts,
          "local_scanned": hub.store.local_scanned},
     )
+
+
+def _lean(f: dict[str, Any]) -> dict[str, Any]:
+    """Collection entry for the list: without the per-file details."""
+    out = {k: v for k, v in f.items() if k != "videos"}
+    out["video_count"] = len(f.get("videos", ()))
+    return out
 
 
 def _can_remove(hub, shop: str) -> bool:
