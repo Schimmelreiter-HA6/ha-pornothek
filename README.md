@@ -75,7 +75,7 @@ Genre-Ordner `Zoophilia` wird nie gelesen. Was ein Eintrag ist, ergibt sich aus 
 
 | Art | Eintrag |
 |---|---|
-| Filme | jeder Ordner, der direkt Videodateien enthält |
+| Filme | jeder Ordner, der direkt Videodateien enthält; ein Ordner mit „Split Scenes“ im Namen ist ein Film, auch wenn seine Szenen in Unterordnern liegen |
 | Clips | jeder Ordner mit Videodateien unterhalb eines `Clips`-, `Sites`- oder `unsortiert`-Ordners, und jeder Ordner mit fünf oder mehr einzelnen Videos |
 | Bilder | jeder Ordner mit Bildern unterhalb eines `Bilder`-Ordners |
 | Magazine | jeder Ordner mit Seiten-Scans und jede PDF-/Comic-Datei unterhalb von `eBooks`, `Magazine` oder `Comics` |

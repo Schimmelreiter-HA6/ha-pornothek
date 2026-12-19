@@ -51,6 +51,10 @@ _KIND_DIRS = [({"ebooks", "magazine", "comics"}, KIND_MAG), ({"clips", "sites", 
 # A folder with this many separate videos is a clip collection, not a film
 # (a film has one file, or a few parts next to an upscale).
 CLIP_FOLDER_VIDEOS = 5
+# A film cut into scenes: "Load Sharing 2 (Split Scenes)", "… - Split Scenes",
+# "(HD Split Scenes)", "(WEB-DL, SPLIT SCENES)"; one entry for all its scenes,
+# also when every scene lies in a folder of its own.
+SPLIT_RE = re.compile(r"split[ _-]?scenes", re.IGNORECASE)
 
 
 def kind_of(parts: tuple[str, ...]) -> str:
@@ -72,7 +76,7 @@ _RANK = {BROKEN: 0, WEAK: 1, UNKNOWN: 2, GOOD: 3}
 WEAK_TAGS = {"lq", "lq english dub", "tv-rip", "tv rip"}
 _TAG_RE = re.compile(
     r"^(lq.*|tv-?rip|web-?rip|fr web-?rip|webrip|dvd-?rip|hd|wmv|"
-    r"alternative version( \d+)?|english dub|german dub)$",
+    r"alternative version( \d+)?|english dub|german dub|.*split[ _-]?scenes.*)$",
     re.IGNORECASE,
 )
 _UPSCALE_RE = re.compile(r"wiederherstellungsmodell|upscale|_\d{3,4}x\d{3,4}$", re.IGNORECASE)
@@ -108,6 +112,10 @@ def film_id(path: str) -> str:
 def parse_folder(name: str) -> tuple[str, str | None, list[str]]:
     """'Bestsellers 236 (1979) (LQ)' -> ('Bestsellers 236', '1979', ['LQ'])."""
     title, year, tags = name.strip(), None, []
+    m = re.search(r"\s+-\s+((?:\w+\s+)?split[ _-]?scenes)$", title, re.IGNORECASE)
+    if m:
+        tags.append(m.group(1))
+        title = title[: m.start()].rstrip()
     while True:
         m = re.search(r"\s*\(([^()]*)\)\s*$", title)
         if not m:
@@ -220,6 +228,11 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
             elif ext in BOOK_EXT:
                 books.append(e)
         rel = folder.relative_to(root)
+        if rel.parts and SPLIT_RE.search(rel.parts[-1]):
+            split = _split_film(folder, rel, videos, images, subdirs)
+            if split:
+                out.append(split)
+                continue
         for d in subdirs:
             if not rel.parts and d.name.casefold() in skip_top:
                 continue
@@ -253,6 +266,59 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
                 out.append(_entry(rel / b.name, Path(b.name).stem, {**base, "sub": " / ".join(
                     p for p in rel.parts[1:]) if len(rel.parts) > 1 else ""}, [], [], b.name))
     return out
+
+
+def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
+                subdirs: list) -> dict[str, Any] | None:
+    """All scenes below a split-scenes folder as one film."""
+    found: list[tuple[str, os.DirEntry, bool]] = []
+    pics = list(images)
+    for v in videos:
+        found.append((v.name, v, False))
+    todo = [Path(d.path) for d in subdirs]
+    while todo:
+        d = todo.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        names = {e.name for e in entries}
+        for e in entries:
+            try:
+                if e.is_dir():
+                    todo.append(Path(e.path))
+                    continue
+            except OSError:
+                continue
+            ext = os.path.splitext(e.name)[1].casefold()
+            sub = Path(e.path).relative_to(folder).as_posix()
+            if ext in VIDEO_EXT:
+                found.append((sub, e, e.name + SIDECAR in names))
+            elif ext in IMAGE_EXT:
+                pics.append(sub)
+    if not found:
+        return None
+    top = {e.name for e in os.scandir(folder)} if videos else set()
+    vids = []
+    for sub, e, has in sorted(found, key=lambda x: x[0].casefold()):
+        try:
+            v = _video(e, has or (e.name + SIDECAR in top))
+        except OSError:
+            continue
+        v["file"] = sub
+        vids.append(v)
+    if not vids:
+        return None
+    pics.sort(key=_cover_order)
+    kind = kind_of(rel.parts)
+    base = {
+        "genre": rel.parts[0],
+        "sub": " / ".join(p for p in rel.parts[1:-1] if p.casefold() not in ("filme", "clips", "bilder")),
+        "kind": KIND_CLIP if kind == KIND_CLIP else KIND_FILM,
+    }
+    entry = _entry(rel, rel.parts[-1], base, vids, pics)
+    entry["scenes"] = True
+    return entry
 
 
 def _entry(rel: Path, name: str, base: dict[str, Any], vids: list, images: list[str],
@@ -368,5 +434,6 @@ def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
         "tags": film["tags"],
         **rating,
         "pictures": film.get("pictures", 0),
+        "scenes": film.get("scenes", False),
         "videos": film["videos"],
     }

@@ -176,3 +176,24 @@ def test_site_rips_and_collections_are_clips(tmp_path):
         "Fettes Fickfleisch/unsortiert": "clip",
         "Star-Nutten/Vivian Schmitt/Von Lust getrieben": "film",
     }
+
+
+def test_split_scenes_are_one_film(tmp_path):
+    root = tmp_path / "Genres"
+    base = "Sahnetausch/Filme/Load Sharing/Load Sharing 2 (Split Scenes)"
+    for n, who in enumerate(("Gianna Michaels_Avy Scott", "Keeani Lei_Thea Marie", "Sativa Rose_Lela Star",
+                             "Chayse Evans_Kristina Rose", "London Keys_Yuki Mori", "Lexi Love_Sisi Sins"), 1):
+        _film(root, f"{base}/{n:03}_{who}", f"scene{n}.mp4", _probe("h264", 3000 if n != 4 else 800))
+    flat = _film(root, "Sahnetausch/Filme/Cum Swapping Sluts/Cum Swapping Sluts 02 - Split Scenes", "s1.wmv",
+                 _probe("wmv3", 2500), covers=("Cover - Front.jpg",))
+    for n in range(2, 7):
+        (flat / f"s{n}.wmv").write_bytes(b"x")
+    found = {f["title"]: f for f in col.scan(root)}
+    assert set(found) == {"Load Sharing 2", "Cum Swapping Sluts 02"}
+    ls = found["Load Sharing 2"]
+    assert ls["kind"] == "film" and len(ls["videos"]) == 6 and ls["tags"] == ["Split Scenes"]
+    assert ls["videos"][0]["file"] == "001_Gianna Michaels_Avy Scott/scene1.mp4"
+    assert col.rate(ls)["quality"] == "schwach"  # one weak scene counts for the film
+    cs = found["Cum Swapping Sluts 02"]
+    assert cs["kind"] == "film" and len(cs["videos"]) == 6 and cs["covers"] == ["Cover - Front.jpg"]
+    assert col.parse_folder("DP Me 1 (HD Split Scenes)") == ("DP Me 1", None, ["HD Split Scenes"])

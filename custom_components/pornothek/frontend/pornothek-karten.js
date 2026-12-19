@@ -435,6 +435,7 @@ class PornothekKarten extends HTMLElement {
     return `<div class="row">${f.kind && f.kind !== "film" ? esc(KIND_ONE[f.kind]) + " · " : ""}<b>${esc(f.genre)}</b>${f.sub ? " · " + esc(f.sub) : ""} · ${esc(f.folder)}<br>
       ${f.quality ? `<span class="b q-${f.quality}">${QUALITY[f.quality]}</span> ${esc(f.reason || "")}` : `<span class="b">${KIND_ONE[f.kind] || ""}</span>`}
       ${f.override ? ` · von dir festgelegt (automatisch: ${QUALITY[f.auto_quality]})` : ""}
+      ${f.scenes ? ` · in ${f.video_count || (f.videos || []).length} Szenen zerlegt` : ""}
       ${f.decode_pending ? ` · Fehlerprüfung ausstehend` : ""}
       ${vids}
       ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
