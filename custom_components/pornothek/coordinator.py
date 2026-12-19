@@ -97,6 +97,23 @@ class Hub:
             hits += res
         return hits
 
+    async def add_to_wishlist(self, key: str, price: float | None = None) -> bool:
+        """Put a shop title on the wishlist of its shop and read that account again."""
+        catalog = key.split("-", 1)[0]
+        site = SITE_JEEDOO if catalog == CATALOG_VOD else next(
+            (s for s, cfg in SITES.items() if cfg["catalog"] == catalog), None)
+        coord = next((c for c in self.coordinators.values() if c.client.site == site), None)
+        if coord is None:
+            return False
+        try:
+            ok = await coord.client.add_to_wishlist(key, price)
+        except (SiteError, AuthError) as err:
+            _LOGGER.warning("Adding %s to the %s wishlist failed: %s", key, site, err)
+            return False
+        if ok:
+            self.hass.async_create_task(coord.async_request_refresh())
+        return ok
+
     async def fetch_covers(self, fid: str, key: str) -> list[str]:
         """Store the cover pictures of shop title `key` in the folder of a
         collection entry, named like the owner's own scans. Existing files

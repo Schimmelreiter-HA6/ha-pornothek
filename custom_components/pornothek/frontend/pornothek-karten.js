@@ -489,8 +489,22 @@ class PornothekKarten extends HTMLElement {
           ${h.price ? `<div>ab ${eur(h.price)}</div>` : ""}
           ${h.status.length ? `<div>${h.status.map((s) => `<span class="b">${esc(STATUS_LABEL[s] || s)}</span>`).join(" ")}</div>` : ""}
           <a href="${esc(h.url)}" target="_blank" rel="noopener">Im Shop öffnen</a>
+          ${admin && !h.status.includes("wunschliste") ? `<button class="copy wish" data-i="${i}">♥ Auf die Wunschliste</button>` : ""}
           ${canCover && h.can_cover ? `<button class="copy take" data-i="${i}">Cover übernehmen</button>` : ""}
         </div>`).join("");
+      list.querySelectorAll(".wish").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const h = hits[+b.dataset.i];
+          b.disabled = true;
+          try {
+            await this._hass.connection.sendMessagePromise({ type: "pornothek/add_wish", key: h.key, price: h.price });
+            b.textContent = "♥ Gemerkt";
+          } catch (err) {
+            b.disabled = false;
+            window.alert(`Merken bei ${SHOP_NAMES[h.shop] || h.shop} hat nicht geklappt: ${err.message || err.code || err}`);
+          }
+        })
+      );
       list.querySelectorAll(".take").forEach((b) =>
         b.addEventListener("click", async () => {
           const h = hits[+b.dataset.i];

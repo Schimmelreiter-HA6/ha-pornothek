@@ -403,6 +403,37 @@ class SiteClient:
                 html,
             )
 
+    async def add_to_wishlist(self, key: str, price: float | None = None) -> bool:
+        """Put one title on the wishlist of the main shop. True on success.
+        xjuggler also takes a wish price: the current lowest price."""
+        catalog, _, raw = key.partition("-")
+        if not raw.isdigit():
+            return False
+        shop = self.main_shop
+        async with self._lock:
+            if shop not in self._logged_in:
+                await self.login(shop)
+            if self.site == SITE_OPENEROTIK:
+                data = await self._post_json(self._url(f"/ajax.php?type=addwish&pID={raw}", shop), None)
+                return isinstance(data, dict) and data.get("message") == "done"
+            if catalog == CATALOG_VOD:
+                body = f"member[downloads][to_watchlist]=true&vod_id={raw}&quiet=1&ajax_request=true"
+            else:
+                body = f"member[allgemein][to_wishlist_save]=true&products_id={raw}&quiet=1&ajax_request=true"
+            if self.site == SITE_XJUGGLER:
+                wish = f"€ {price:.2f}".replace(".", ",") if price else ""
+                body += "&condition=0&price=" + quote_plus(wish) + "&fromFrontend=true"
+                data = await self._post_json(self._url("/", shop), body)
+                return isinstance(data, dict) and bool(data.get("Success"))
+            await self._post_json(self._url("/", shop), body)
+            if catalog == CATALOG_VOD:
+                return True  # the next scan confirms it
+            html = await self._get(self._url(f"/product/{raw}/", shop))
+            return bool(re.search(
+                rf'data-wish-id="{raw}"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-wish-id="{raw}"',
+                html,
+            ))
+
     async def _post_json(self, url: str, body: str | None) -> Any:
         try:
             async with self.session.post(

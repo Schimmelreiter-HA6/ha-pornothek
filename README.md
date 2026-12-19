@@ -121,6 +121,8 @@ Pfade unterhalb von `\Dateien\Porn\`.
 Im Detaildialog sucht „In den Shops suchen“ den Titel gleichzeitig bei xjuggler, jeedoo und
 OpenErotik (Suchbegriff änderbar) und zeigt die Treffer mit Bild, Preis und ob sie schon auf
 Wunschliste, im Warenkorb oder gekauft sind – etwa um eine bessere Fassung zu finden.
+Admins setzen einen Treffer mit „♥ Auf die Wunschliste“ direkt auf die Wunschliste des Shops
+(bei xjuggler mit dem aktuellen Bestpreis als Wunschpreis).
 Fehlen einem Film die Cover, holt „Cover aus Shop holen“ sie vom gewählten Treffer in den
 Filmordner (nur Admins): von xjuggler und jeedoo `<Titel> - Cover 1 - Front.jpg` und
 `<Titel> - Cover 2 - Back.jpg`, von OpenErotik das ganze Cover als `<Titel> - Covers.jpg`

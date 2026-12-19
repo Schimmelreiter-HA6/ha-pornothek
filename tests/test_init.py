@@ -405,3 +405,17 @@ async def test_search_and_fetch_covers(hass: HomeAssistant, aioclient_mock, hass
     assert (await ws.receive_json())["result"]["written"] == []
     for entry in hass.config_entries.async_entries(DOMAIN):
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_add_wish(hass: HomeAssistant, aioclient_mock, hass_ws_client) -> None:
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    aioclient_mock.post(f"{XJ}/", json={"Success": "Der Artikel wurde in Deiner Wunschliste gespeichert."})
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "pornothek/add_wish", "key": "xj-2217718", "price": 17.9})
+    res = await ws.receive_json()
+    assert res["success"], res
+    body = [c for c in aioclient_mock.mock_calls if c[0] == "POST" and str(c[1]) == f"{XJ}/"][-1][2]
+    assert "to_wishlist_save" in body and "products_id=2217718" in body and "price=%E2%82%AC+17%2C90" in body
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        assert await hass.config_entries.async_unload(entry.entry_id)

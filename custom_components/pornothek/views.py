@@ -146,6 +146,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_local_quality)
     websocket_api.async_register_command(hass, ws_search)
     websocket_api.async_register_command(hass, ws_fetch_covers)
+    websocket_api.async_register_command(hass, ws_add_wish)
 
 
 @websocket_api.websocket_command(
@@ -371,3 +372,24 @@ async def ws_fetch_covers(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         connection.send_error(msg["id"], "write_failed", f"Speichern im Filmordner fehlgeschlagen: {err}")
         return
     connection.send_result(msg["id"], {"written": written})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/add_wish",
+        vol.Required("key"): str,
+        vol.Optional("price"): vol.Any(None, vol.Coerce(float)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_add_wish(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Put a search hit on the wishlist of its shop."""
+    hub = hass.data.get(DOMAIN)
+    if hub is None or not valid_key(msg["key"]):
+        connection.send_error(msg["id"], "not_found", "Titel nicht gefunden")
+        return
+    if not await hub.add_to_wishlist(msg["key"], msg.get("price")):
+        connection.send_error(msg["id"], "failed", "Der Shop hat das Merken nicht bestätigt")
+        return
+    connection.send_result(msg["id"], {"added": True})
