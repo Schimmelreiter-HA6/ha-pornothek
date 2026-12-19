@@ -157,3 +157,22 @@ def test_kinds(tmp_path):
     assert e["kinds"] == ["magazin"] and e["duplicate"] and e["dup_reason"] == "lokal"
     assert store.local_cover(root, p["id"], 0) == pics / "000.jpg"
     store.close()
+
+
+def test_site_rips_and_collections_are_clips(tmp_path):
+    root = tmp_path / "Genres"
+    _film(root, "Sites/xHamster/users/-gregory", "a.mp4", _probe("h264", 3000))
+    _film(root, "Gesichtsbesamung/Sites/SpermCocktail", "s.mp4", _probe("h264", 3000))
+    many = _film(root, "Fettes Fickfleisch/Sammlung", "1.wmv", _probe("wmv3", 2000))
+    for n in range(2, 6):
+        (many / f"{n}.wmv").write_bytes(b"x")
+    _film(root, "Fettes Fickfleisch/unsortiert", "u.wmv", _probe("wmv3", 2000))
+    _film(root, "Star-Nutten/Vivian Schmitt/Von Lust getrieben", "v.avi", _probe("mpeg4", 2000))
+    kinds = {f["path"]: f["kind"] for f in col.scan(root)}
+    assert kinds == {
+        "Sites/xHamster/users/-gregory": "clip",
+        "Gesichtsbesamung/Sites/SpermCocktail": "clip",
+        "Fettes Fickfleisch/Sammlung": "clip",
+        "Fettes Fickfleisch/unsortiert": "clip",
+        "Star-Nutten/Vivian Schmitt/Von Lust getrieben": "film",
+    }

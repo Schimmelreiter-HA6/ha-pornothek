@@ -45,7 +45,12 @@ KIND_CLIP = "clip"
 KIND_PICS = "bilder"
 KIND_MAG = "magazin"
 KINDS = [KIND_FILM, KIND_CLIP, KIND_PICS, KIND_MAG]
-_KIND_DIRS = [({"ebooks", "magazine", "comics"}, KIND_MAG), ({"clips"}, KIND_CLIP), ({"bilder"}, KIND_PICS)]
+# Site rips and unsorted downloads are clips too.
+_KIND_DIRS = [({"ebooks", "magazine", "comics"}, KIND_MAG), ({"clips", "sites", "unsortiert"}, KIND_CLIP),
+              ({"bilder"}, KIND_PICS)]
+# A folder with this many separate videos is a clip collection, not a film
+# (a film has one file, or a few parts next to an upscale).
+CLIP_FOLDER_VIDEOS = 5
 
 
 def kind_of(parts: tuple[str, ...]) -> str:
@@ -235,6 +240,8 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
                     vids.append(_video(v, v.name + SIDECAR in names))
                 except OSError:
                     continue
+            if kind == KIND_FILM and sum(not v["upscaled"] for v in vids) >= CLIP_FOLDER_VIDEOS:
+                base = {**base, "kind": KIND_CLIP}
             if vids:
                 out.append(_entry(rel, rel.parts[-1], base, vids, images))
         elif kind == KIND_PICS and images:
