@@ -5,6 +5,11 @@ const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenEr
 const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt", lokal: "Lokal" };
 const KINDS = { film: "Filme", clip: "Clips", bilder: "Bilder", magazin: "Magazine" };
 const KIND_ONE = { film: "Film", clip: "Clips", bilder: "Bilder", magazin: "Magazin" };
+// Where the collection lies below the drive letter on every PC (QUATTRO E:, others S:);
+// the pornothek:// handler installed on each PC picks the drive.
+const WIN_BASE = "\\Dateien\\Porn\\Genres";
+const winPath = (rel) => `${WIN_BASE}\\${rel.replace(/\//g, "\\")}`;
+const openUrl = (rel) => `pornothek://open/${encodeURIComponent(winPath(rel))}`;
 const QUALITY = { gut: "gut", schwach: "schwach", defekt: "defekt", unbekannt: "ungeprüft" };
 const OE_DE_WISHLIST = "https://shop.openerotik.de/wishlist.php";
 const SORTS = [
@@ -65,6 +70,9 @@ input { width:100%; box-sizing:border-box; }
 .b.q-schwach { background:rgba(255,193,7,.35); }
 .b.q-defekt { background:rgba(121,85,72,.5); }
 .b.q-unbekannt { background:rgba(127,127,127,.25); }
+.path { font-family:monospace; font-size:12px; word-break:break-all; margin:4px 0; }
+.path a { margin-right:8px; }
+.copy { font:inherit; font-size:12px; border:1px solid var(--divider-color); color:var(--primary-text-color); background:transparent; border-radius:10px; padding:2px 8px; cursor:pointer; }
 .qbtn { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .small { font-size:12px; color:var(--secondary-text-color); }
 .rm { font:inherit; font-size:12px; border:1px solid rgba(244,67,54,.6); color:var(--primary-text-color); background:transparent; border-radius:10px; padding:3px 9px; cursor:pointer; }
@@ -437,6 +445,7 @@ class PornothekKarten extends HTMLElement {
       ${f.override ? ` · von dir festgelegt (automatisch: ${QUALITY[f.auto_quality]})` : ""}
       ${f.scenes ? ` · in ${f.video_count || (f.videos || []).length} Szenen zerlegt` : ""}
       ${f.decode_pending ? ` · Fehlerprüfung ausstehend` : ""}
+      <div class="path"><a href="${esc(openUrl(f.path))}" title="Im Explorer öffnen">📂 ${esc(winPath(f.path))}</a><button class="copy" data-path="${esc(winPath(f.path))}">Pfad kopieren</button></div>
       ${vids}
       ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
   }
@@ -517,6 +526,23 @@ class PornothekKarten extends HTMLElement {
     document.addEventListener("keydown", onKey);
     ov.querySelector(".x").addEventListener("click", close);
     ov.querySelector(".dlg").addEventListener("click", (e) => { if (e.target.classList.contains("dlg")) close(); });
+    ov.querySelectorAll(".win .copy").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const text = btn.dataset.path;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (err) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ov.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        btn.textContent = "Kopiert";
+        setTimeout(() => (btn.textContent = "Pfad kopieren"), 1500);
+      })
+    );
     ov.querySelectorAll(".win .qset").forEach((btn) =>
       btn.addEventListener("click", async () => {
         btn.disabled = true;

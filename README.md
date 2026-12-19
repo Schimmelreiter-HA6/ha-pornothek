@@ -106,6 +106,16 @@ Magazine zählen ohne Bewertung als vorhanden. Die Karte zeigt mit `status: loka
 Art (mehrere gleichzeitig wählbar), Genre und Bewertung; optional `kinds: [film, clip, bilder, magazin]`
 und `genre: <Ordner>` als Vorbelegung.
 
+### Ordner öffnen
+
+Im Detaildialog steht bei jedem lokalen Eintrag der Pfad ohne Laufwerksbuchstaben
+(`\Dateien\Porn\Genres\…`), mit Knopf zum Kopieren. Der Pfad ist zugleich ein Link
+`pornothek://open/…`. Damit er den Ordner im Explorer öffnet, auf jedem Windows-PC einmal
+[`tools/Install-PornothekProtocol.ps1`](tools/Install-PornothekProtocol.ps1) ausführen (ohne Adminrechte;
+`-Uninstall` entfernt es wieder). Der Handler nimmt das erste Laufwerk, auf dem der Pfad existiert
+(E: auf dem Dateiserver, S: auf den anderen PCs; anpassbar in `pornothek-open.ps1`), und öffnet nur
+Pfade unterhalb von `\Dateien\Porn\`.
+
 ## Sensoren und Ereignis
 
 Je Konto: *Wunschliste*, *Wunschliste verfügbar*, *Wunschliste günstiger*, *Warenkorb*, *Bestellt*, *Gekaufte Titel*
