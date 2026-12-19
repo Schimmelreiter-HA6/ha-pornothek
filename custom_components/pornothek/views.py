@@ -12,9 +12,11 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 
+from . import collection
 from .const import (
     COVER_URL,
     DOMAIN,
+    LOCAL_COVER_URL,
     SITES,
     STATUS_WISH,
     STATUSES,
@@ -47,16 +49,46 @@ class CoverView(HomeAssistantView):
         )
 
 
-def _sign(hass: HomeAssistant, connection, key: str, count: int) -> list[str]:
+class LocalCoverView(HomeAssistantView):
+    """Serves cover scans lying next to the films of the collection."""
+
+    url = LOCAL_COVER_URL + "/{fid}/{num}"
+    name = "api:pornothek:local"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, fid: str, num: str) -> web.StreamResponse:
+        hub = self.hass.data.get(DOMAIN)
+        if hub is None or not valid_key(fid) or not num.isdigit():
+            raise web.HTTPNotFound
+        path = hub.store.local_cover(hub.local_root, fid, int(num))
+        if path is None or not await self.hass.async_add_executor_job(path.is_file):
+            raise web.HTTPNotFound
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _sign(hass: HomeAssistant, connection, key: str, count: int, base: str = COVER_URL) -> list[str]:
     return [
         async_sign_path(
             hass,
-            f"{COVER_URL}/{key}/{n}",
+            f"{base}/{key}/{n}",
             SIGN_FOR,
             refresh_token_id=connection.refresh_token_id,
         )
         for n in range(count)
     ]
+
+
+def _images(hass: HomeAssistant, connection, entry: dict[str, Any]) -> list[str]:
+    """Shop covers; the collection's scans when the shop has none."""
+    if entry.get("images"):
+        return _sign(hass, connection, entry["id"], entry["images"])
+    if entry.get("local_images"):
+        fid, count = entry["local_images"]
+        return _sign(hass, connection, fid, count, LOCAL_COVER_URL)
+    return []
 
 
 def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
@@ -75,6 +107,12 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
             return False
     if msg.get("duplicates") and not item.get("duplicate"):
         return False
+    genre = msg.get("genre", "all")
+    if genre != "all" and genre not in item.get("genres", ()):
+        return False
+    quality = msg.get("quality", "all")
+    if quality != "all" and item.get("local_quality") != quality:
+        return False
     site = msg.get("site", "all")
     if site != "all" and site not in item["sites"]:
         return False
@@ -82,7 +120,7 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
     if search:
         hay = " ".join(
             str(item.get(k) or "") for k in ("name", "label", "actors", "director", "medium")
-        ).casefold()
+        ).casefold() + " " + " ".join(f["folder"] + " " + f["sub"] for f in item.get("local", ())).casefold()
         if not all(word in hay for word in search.split()):
             return False
     return True
@@ -102,6 +140,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_titles)
     websocket_api.async_register_command(hass, ws_title)
     websocket_api.async_register_command(hass, ws_remove_wish)
+    websocket_api.async_register_command(hass, ws_local_quality)
 
 
 @websocket_api.websocket_command(
@@ -114,6 +153,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         vol.Optional("site", default="all"): vol.In(["all", *SITES]),
         vol.Optional("search", default=""): str,
         vol.Optional("duplicates", default=False): bool,
+        vol.Optional("genre", default="all"): str,
+        vol.Optional("quality", default="all"): vol.In(["all", *collection.QUALITIES]),
         vol.Optional("sort", default="date"): vol.In(list(SORTS)),
         vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
         vol.Optional("limit", default=40): vol.All(int, vol.Range(min=1, max=200)),
@@ -127,7 +168,8 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         return
     index = hub.store.index
     # Counts for the filter chips, each ignoring its own filter.
-    base = {**msg, "status": [], "availability": "all", "duplicates": False}
+    base = {**msg, "status": [], "availability": "all", "duplicates": False,
+            "genre": "all", "quality": "all"}
     pool = [x for x in index if _match(x, base)]
     counts = {"all": len(pool), "doppelt": sum(bool(x.get("duplicate")) for x in pool)}
     for st in STATUSES:
@@ -138,19 +180,30 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     counts["cheaper"] = sum(bool(x["available"] and x["cheaper_by"]) for x in wish_pool)
     counts["waiting"] = sum(x["waiting"] for x in wish_pool)
     counts["wish_all"] = len(wish_pool)
+    # Genres and ratings of the collection, for the 'Lokal' view.
+    local_pool = [x for x in index if x.get("local") and _match(x, {**msg, "genre": "all", "quality": "all"})]
+    genres: dict[str, int] = {}
+    for x in local_pool:
+        for g in x["genres"]:
+            genres[g] = genres.get(g, 0) + 1
+    counts["genres"] = dict(sorted(genres.items(), key=lambda kv: kv[0].casefold()))
+    q_pool = [x for x in local_pool if _match(x, {**msg, "quality": "all"})]
+    counts["quality"] = {q: sum(x["local_quality"] == q for x in q_pool) for q in collection.QUALITIES}
+    counts["quality"]["all"] = len(q_pool)
 
     hits = [x for x in index if _match(x, msg)]
     key, reverse = SORTS[msg["sort"]]
     hits.sort(key=key, reverse=reverse)
     page = hits[msg["offset"] : msg["offset"] + msg["limit"]]
     items = [
-        {**x, "image_urls": _sign(hass, connection, x["id"], x["images"]),
+        {**x, "image_urls": _images(hass, connection, x),
          "removable": [list(r) for r in x["wish_rows"] if _can_remove(hub, r[0])]}
         for x in page
     ]
     connection.send_result(
         msg["id"],
-        {"version": hub.store.version, "total": len(hits), "items": items, "counts": counts},
+        {"version": hub.store.version, "total": len(hits), "items": items, "counts": counts,
+         "local_scanned": hub.store.local_scanned},
     )
 
 
@@ -201,6 +254,11 @@ async def ws_title(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         await hass.async_add_executor_job(hub.store.title_detail, key)
         if hub and valid_key(key) else None
     )
+    entry = hub.store.entry(key) if hub and valid_key(key) else None
+    if detail is None and entry and entry.get("local"):
+        # A film of the collection without shop title.
+        detail = {"name": entry["name"], "label": entry["label"], "keys": entry["keys"],
+                  "titles": {}, "wishlist": [], "cart": [], "purchases": []}
     if detail is None:
         connection.send_error(msg["id"], "not_found", "Titel nicht gefunden")
         return
@@ -224,9 +282,36 @@ async def ws_title(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
     for row in detail["wishlist"]:
         row["removable"] = _can_remove(hub, row["shop"])
     detail["links"] = links
-    entry = hub.store.entry(key)
     detail["id"] = entry["id"] if entry else key
     detail["status"] = entry["status"] if entry else []
-    lead = entry["id"] if entry else key
-    detail["image_urls"] = _sign(hass, connection, lead, entry["images"] if entry else 0)
+    detail["local"] = entry.get("local", []) if entry else []
+    detail["local_quality"] = entry.get("local_quality") if entry else None
+    detail["image_urls"] = _images(hass, connection, entry) if entry else []
+    # Cover scans of the collection follow the shop's images.
+    if entry and entry.get("images"):
+        for f in detail["local"]:
+            film = hub.store.local_by_id.get(f["id"])
+            if film and film["covers"]:
+                detail["image_urls"] += _sign(hass, connection, f["id"], len(film["covers"]), LOCAL_COVER_URL)
+                break
+
     connection.send_result(msg["id"], detail)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/local_quality",
+        vol.Required("film"): str,
+        vol.Required("value"): vol.In(["auto", collection.GOOD, collection.WEAK]),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_local_quality(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Owner's verdict on a film of the collection; 'auto' returns to the rating."""
+    hub = hass.data.get(DOMAIN)
+    value = None if msg["value"] == "auto" else msg["value"]
+    if hub is None or not valid_key(msg["film"]) or not await hub.set_quality(msg["film"], value):
+        connection.send_error(msg["id"], "not_found", "Film nicht gefunden")
+        return
+    connection.send_result(msg["id"], {"ok": True})

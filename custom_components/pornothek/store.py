@@ -15,8 +15,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import collection
 from .client import norm, norm_label
-from .const import STATUS_BOUGHT, STATUS_CART, STATUS_ORDERED, STATUS_WISH
+from .const import STATUS_BOUGHT, STATUS_CART, STATUS_LOCAL, STATUS_ORDERED, STATUS_WISH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS titles (
@@ -55,6 +56,8 @@ CREATE INDEX IF NOT EXISTS purchases_title ON purchases(title_key);
 CREATE INDEX IF NOT EXISTS wishlist_title ON wishlist(title_key);
 CREATE INDEX IF NOT EXISTS cart_title ON cart(title_key);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS local_films (id TEXT PRIMARY KEY, data TEXT);
+CREATE TABLE IF NOT EXISTS local_override (id TEXT PRIMARY KEY, signature TEXT, value TEXT);
 """
 
 TITLE_FIELDS = (
@@ -88,6 +91,12 @@ class Store:
         self.index: list[dict[str, Any]] = []
         self._by_key: dict[str, dict[str, Any]] = {}
         self.version = 0
+        self.local: list[dict[str, Any]] = [
+            json.loads(r[0]) for r in self._db.execute("SELECT data FROM local_films")
+        ]
+        self.local_by_id: dict[str, dict[str, Any]] = {f["id"]: f for f in self.local}
+        self._rated: list[tuple[dict[str, Any], dict[str, Any], set[str]]] | None = None
+        self.local_scanned: str | None = self._meta("local_scanned")
 
     def _migrate(self) -> None:
         """Schema 2: jeedoo titles move from catalogue 'xj' to 'jd'.
@@ -118,6 +127,44 @@ class Store:
                         f.unlink()
                     folder.rmdir()
             self._db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
+
+    def _meta(self, key: str) -> str | None:
+        row = self._db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    # ------------------------------------------------------------ collection
+    def save_local(self, films: list[dict[str, Any]]) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM local_films")
+            self._db.executemany(
+                "INSERT OR REPLACE INTO local_films VALUES (?, ?)",
+                [(f["id"], json.dumps(f, ensure_ascii=False)) for f in films],
+            )
+            self.local_scanned = _now()
+            self._db.execute("INSERT OR REPLACE INTO meta VALUES ('local_scanned', ?)",
+                             (self.local_scanned,))
+            self.local = films
+            self.local_by_id = {f["id"]: f for f in films}
+            self._rated = None
+
+    def set_override(self, fid: str, value: str | None) -> bool:
+        film = self.local_by_id.get(fid)
+        if film is None:
+            return False
+        with self._lock, self._db:
+            if value in (collection.GOOD, collection.WEAK):
+                self._db.execute("INSERT OR REPLACE INTO local_override VALUES (?,?,?)",
+                                 (fid, collection.signature(film), value))
+            else:
+                self._db.execute("DELETE FROM local_override WHERE id=?", (fid,))
+            self._rated = None
+        return True
+
+    def local_cover(self, root: Path, fid: str, n: int) -> Path | None:
+        film = self.local_by_id.get(fid)
+        if film is None or not 0 <= n < len(film["covers"]):
+            return None
+        return root / film["path"] / film["covers"][n]
 
     def close(self) -> None:
         with self._lock:
@@ -387,13 +434,90 @@ class Store:
             entry["duplicate"] = bool(
                 status & {STATUS_BOUGHT, STATUS_ORDERED} and status & {STATUS_WISH, STATUS_CART}
             )
+            entry["dup_reason"] = "gekauft" if entry["duplicate"] else None
+            entry["local"] = []
+            entry["genres"] = []
+            entry["local_quality"] = None
+            entry["local_images"] = None
             index.append(entry)
             for k in keys:
                 by_key[k] = entry
+        self._attach_local(index, by_key)
         index.sort(key=lambda x: x["date"] or "", reverse=True)
         self.index = index
         self._by_key = by_key
         self.version += 1
+
+    def _attach_local(self, index: list[dict[str, Any]], by_key: dict[str, dict[str, Any]]) -> None:
+        """Hang the films of the collection onto matching shop cards; films
+        without a shop title get a card of their own."""
+        if self._rated is None:
+            with self._lock:
+                overrides = {r["id"]: (r["signature"], r["value"])
+                             for r in self._db.execute("SELECT * FROM local_override")}
+            rated = []
+            for film in self.local:
+                sig, value = overrides.get(film["id"], (None, None))
+                rating = collection.rate(film, value if sig == collection.signature(film) else None)
+                rated.append((film, collection.summary(film, rating), collection.tokens(film["title"])))
+            self._rated = rated
+        shop = []
+        by_token: dict[str, list[int]] = {}
+        for i, e in enumerate(index):
+            toks = collection.tokens(e["name"])
+            label = collection.tokens(e["label"]) | collection.tokens(norm_label(e["label"]))
+            shop.append((toks, label))
+            for t in toks:
+                by_token.setdefault(t, []).append(i)
+        rank = {q: n for n, q in enumerate(
+            [collection.BROKEN, collection.WEAK, collection.UNKNOWN, collection.GOOD])}
+        own: dict[str, dict[str, Any]] = {}  # cards of films without shop title
+        for film, summ, toks in self._rated:
+            rating = summ
+            hits: list[int] = []
+            keys = [t for t in toks if t not in collection.STOP_WORDS]
+            if film["genre"].casefold() in collection.NO_MATCH_GENRES:
+                keys = []
+            if keys:
+                rarest = min(keys, key=lambda t: len(by_token.get(t, ())))
+                hits = [i for i in by_token.get(rarest, ())
+                        if collection.matches(toks, shop[i][0], shop[i][1])]
+            targets = [index[i] for i in hits]
+            new_entries = False
+            if not targets and norm(film["title"]) in own:
+                targets = [own[norm(film["title"])]]
+            elif not targets:
+                entry = {
+                    "id": film["id"], "keys": [film["id"]], "name": film["title"],
+                    "label": film["sub"] or None, "medium": None, "actors": None,
+                    "director": None, "status": [], "sites": [], "wish_shops": [],
+                    "wish_rows": [], "cart_shops": [], "buy_shops": [], "available": False,
+                    "waiting": False, "min_price": None, "cart_price": None,
+                    "cheaper_by": None, "sale": False, "ordered_on": None, "added": None,
+                    "bought_on": None, "in_transit": [], "date": "", "images": 0,
+                    "duplicate": False, "dup_reason": None, "local": [], "genres": [],
+                    "local_quality": None, "local_images": None, "year": film["year"],
+                }
+                targets = [entry]
+                own[norm(film["title"])] = entry
+                new_entries = True
+            for e in targets:
+                by_key.setdefault(film["id"], e)
+                e["local"].append(summ)
+                if STATUS_LOCAL not in e["status"]:
+                    e["status"] = sorted([*e["status"], STATUS_LOCAL])
+                if film["genre"] and film["genre"] not in e["genres"]:
+                    e["genres"] = sorted([*e["genres"], film["genre"]])
+                if e["local_quality"] is None or rank[rating["quality"]] > rank[e["local_quality"]]:
+                    e["local_quality"] = rating["quality"]
+                if e["local_images"] is None and film["covers"]:
+                    e["local_images"] = [film["id"], len(film["covers"])]
+                if (e["local_quality"] == collection.GOOD and not e["duplicate"]
+                        and set(e["status"]) & {STATUS_WISH, STATUS_CART}):
+                    e["duplicate"] = True
+                    e["dup_reason"] = "lokal"
+            if new_entries:
+                index.append(targets[0])
 
     def entry(self, key: str) -> dict[str, Any] | None:
         return self._by_key.get(key)

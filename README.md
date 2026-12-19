@@ -67,6 +67,36 @@ in einem Warenkorb stehen – auch über Shop-Grenzen hinweg (gekauft bei jeedoo
 Ein Knopf „♥ entfernen · <Shop>“ auf der Karte und im Detailfenster nimmt den Titel nach einer Rückfrage von der
 Wunschliste des Shops (xjuggler, jeedoo, OpenErotik.com und .de; nur für Admins). Erst wenn der Shop das Entfernen bestätigt, verschwindet der Eintrag auch in Home Assistant.
 
+## Eigene Sammlung
+
+Die Integration liest die eigene Filmsammlung von einer in Home Assistant eingebundenen Freigabe
+(`/media/Pornos/Genres`, eingebunden als Netzwerkspeicher für Medien; nur Lesen nötig). Jeder Ordner,
+der direkt eine Videodatei enthält, gilt als ein Film; Ordner namens `Clips`, `Bilder`, `eBooks`,
+`Magazine` und `Comics` werden übersprungen, der Genre-Ordner `Zoophilia` wird nie gelesen.
+Die Sammlung wird drei Minuten nach dem Start und dann einmal täglich eingelesen, auf Wunsch sofort
+mit der Aktion `pornothek.scan_collection`.
+
+Für die Bewertung legt das Skript [`tools/Pornothek-Pruefung.ps1`](tools/Pornothek-Pruefung.ps1) auf dem Dateiserver neben jede Videodatei
+eine `<Datei>.pornothek.json` mit den Kopfdaten (ffprobe) und, nach der vollständigen Prüfung
+(`ffmpeg -v error -f null -`), den Dekodierfehlern. Wird ein Film ersetzt, verschwindet seine Auswertung mit ihm.
+
+| Bewertung | Bedeutung |
+|---|---|
+| gut | lesbar, fehlerfrei, Video-Bitrate über der Grenze seines Codecs |
+| schwach | als (LQ)/(TV-Rip) markiert oder Bitrate zu niedrig – der Titel bleibt kaufenswert |
+| defekt | nicht lesbar oder Dekodierfehler – zählt nicht |
+| ungeprüft | noch keine Auswertung vorhanden |
+
+KI-Hochskalierungen zählen nicht, wenn die Quelle daneben liegt. Im Detaildialog lässt sich die
+Bewertung je Film überschreiben („Fassung genügt“ / „Bessere Fassung gesucht“); das gilt, bis sich
+die Videodateien ändern.
+
+Filme werden Shop-Titeln zugeordnet, wenn alle Wörter des Ordnernamens im Shop-Titel stehen und
+der Shop-Titel nur Label- oder Füllwörter hinzufügt („Color Climax Bestsellers Video 236“ =
+„Bestsellers 236“). Ordner unter `Sites` werden nicht zugeordnet. Liegt ein Titel lokal in guter
+Qualität vor und steht er noch auf einer Wunschliste oder im Warenkorb, gilt er als doppelt.
+Die Karte zeigt mit `status: lokal` die Sammlung nach Genre und Bewertung (optional `genre: <Ordner>`).
+
 ## Sensoren und Ereignis
 
 Je Konto: *Wunschliste*, *Wunschliste verfügbar*, *Wunschliste günstiger*, *Warenkorb*, *Bestellt*, *Gekaufte Titel*

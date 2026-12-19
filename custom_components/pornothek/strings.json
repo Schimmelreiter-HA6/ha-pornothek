@@ -78,5 +78,11 @@
         "unit_of_measurement": "titles"
       }
     }
+  },
+  "services": {
+    "scan_collection": {
+      "name": "Read film collection",
+      "description": "Reads the film collection on the mounted share again and rates its films."
+    }
   }
 }

@@ -1,0 +1,285 @@
+"""The local film collection: scan, quality rating and matching to shop titles.
+
+The collection lies on a share mounted into Home Assistant (read only is
+enough). Every folder that holds a video file directly is one film; folders
+called "Clips" or "Bilder" are skipped. A check script on the file server
+writes "<video>.pornothek.json" next to each video with header data (ffprobe)
+and, once fully decoded, the errors ffmpeg reported. This module only reads.
+
+Quality is rated per film:
+  defekt     ffprobe could not read a file or ffmpeg reported decode errors
+  schwach    folder marked (LQ)/(TV-Rip) or the video bitrate is below the
+             limit for its codec (bitrate matters more than resolution: an
+             analogue master shows its grain as detail)
+  gut        otherwise
+  unbekannt  not checked yet
+AI upscales (e.g. "_Allgemeines Wiederherstellungsmodell_2048x1536") are
+ignored when the folder holds the source too: the source counts.
+The owner can override the rating per film; the override is dropped when the
+video files change (new digitisation).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from .client import norm
+
+VIDEO_EXT = {
+    ".avi", ".mp4", ".mkv", ".wmv", ".mpg", ".mpeg", ".m4v", ".mov", ".vob", ".ts",
+    ".m2ts", ".flv", ".divx", ".asf", ".webm", ".3gp",
+}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+SKIP_DIRS = {"clips", "bilder", "ebooks", "magazine", "comics"}
+SIDECAR = ".pornothek.json"
+
+GOOD = "gut"
+WEAK = "schwach"
+BROKEN = "defekt"
+UNKNOWN = "unbekannt"
+QUALITIES = [GOOD, WEAK, BROKEN, UNKNOWN]
+_RANK = {BROKEN: 0, WEAK: 1, UNKNOWN: 2, GOOD: 3}
+
+# Folder tags that always mean a poor copy.
+WEAK_TAGS = {"lq", "lq english dub", "tv-rip", "tv rip"}
+_TAG_RE = re.compile(
+    r"^(lq.*|tv-?rip|web-?rip|fr web-?rip|webrip|dvd-?rip|hd|wmv|"
+    r"alternative version( \d+)?|english dub|german dub)$",
+    re.IGNORECASE,
+)
+_UPSCALE_RE = re.compile(r"wiederherstellungsmodell|upscale|_\d{3,4}x\d{3,4}$", re.IGNORECASE)
+
+# Minimum video bitrate (kbit/s) for a copy to count as good, by codec family.
+# Provisional values, to be calibrated against the collection.
+BITRATE_LIMITS = {
+    "mpeg1video": 3000, "mpeg2video": 3000,
+    "mpeg4": 1500, "msmpeg4v1": 1500, "msmpeg4v2": 1500, "msmpeg4v3": 1500,
+    "wmv1": 1500, "wmv2": 1500, "wmv3": 1500, "vc1": 1500, "flv1": 1500, "h263": 1500,
+    "rv10": 1500, "rv20": 1500, "rv30": 1500, "rv40": 1500, "theora": 1500, "vp6f": 1500,
+    "h264": 1000, "vp8": 1000,
+    "hevc": 700, "vp9": 700, "av1": 700,
+}
+DEFAULT_LIMIT = 1500
+
+# Genres whose folders are scenes ripped from web sites; their often generic
+# names ("gang bang") are not matched against shop titles.
+NO_MATCH_GENRES = {"sites"}
+
+# Words a shop title may carry beyond the folder name without being a
+# different film ("Color Climax Bestsellers Video 236" = "Bestsellers 236").
+STOP_WORDS = {"video", "videos", "vol", "volume", "nr", "no", "dvd", "film", "movie", "the", "xxx",
+              "uncut", "edition", "remastered", "classic", "classics"}
+
+
+def film_id(path: str) -> str:
+    return "lo-" + hashlib.sha1(path.encode("utf-8")).hexdigest()[:16]
+
+
+def parse_folder(name: str) -> tuple[str, str | None, list[str]]:
+    """'Bestsellers 236 (1979) (LQ)' -> ('Bestsellers 236', '1979', ['LQ'])."""
+    title, year, tags = name.strip(), None, []
+    while True:
+        m = re.search(r"\s*\(([^()]*)\)\s*$", title)
+        if not m:
+            break
+        inner = m.group(1).strip()
+        if re.fullmatch(r"(19|20)\d\d", inner) and year is None:
+            year = inner
+        elif _TAG_RE.match(inner):
+            tags.insert(0, inner)
+        else:
+            break
+        title = title[: m.start()].rstrip()
+    return title or name, year, tags
+
+
+def _cover_order(name: str) -> tuple[int, str]:
+    low = name.casefold()
+    for i, word in enumerate(("front", "cover 1", "back", "cover 2", "covers", "cover")):
+        if word in low:
+            return i, low
+    return 9, low
+
+
+def _read_sidecar(path: Path, size: int) -> dict[str, Any] | None:
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get("size") != size:
+        return None  # belongs to an older file of that name
+    return rec
+
+
+def _video(entry: os.DirEntry) -> dict[str, Any]:
+    st = entry.stat()
+    rec = _read_sidecar(Path(entry.path + SIDECAR), st.st_size)
+    stem = Path(entry.name).stem
+    out: dict[str, Any] = {
+        "file": entry.name,
+        "size": st.st_size,
+        "upscaled": bool(rec.get("upscaled")) if rec else bool(_UPSCALE_RE.search(stem)),
+        "checked": rec is not None,
+    }
+    if rec:
+        probe = rec.get("probe") or {}
+        video = probe.get("video") or {}
+        out.update(
+            probe_ok=bool(probe.get("ok")),
+            probe_error=(probe.get("error") or "")[:300] or None,
+            container=probe.get("container"),
+            duration=probe.get("duration_s"),
+            codec=video.get("codec"),
+            width=video.get("width"),
+            height=video.get("height"),
+            fps=video.get("fps"),
+            kbps=round((video.get("bitrate") or 0) / 1000) or None,
+            audio=[a.get("codec") for a in probe.get("audio") or [] if a.get("codec")],
+        )
+        decode = rec.get("decode")
+        if decode:
+            errors = decode.get("errors") or []
+            out.update(
+                decoded=True,
+                decode_errors=int(decode.get("error_count") or 0),
+                decode_sample=[str(e)[:200] for e in errors[:5]],
+            )
+        else:
+            out["decoded"] = False
+    return out
+
+
+def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """Walk the collection; blocking, run in an executor."""
+    skip_top = {e.casefold() for e in exclude}
+    films: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    stack = [root]
+    while stack:
+        folder = stack.pop()
+        try:
+            st = folder.stat()
+            ident = (st.st_dev, st.st_ino)
+            if ident in seen:  # junction loop
+                continue
+            seen.add(ident)
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        videos, images, subdirs = [], [], []
+        for e in entries:
+            if e.name.startswith("."):
+                continue
+            try:
+                if e.is_dir():
+                    subdirs.append(e)
+                    continue
+            except OSError:
+                continue
+            ext = os.path.splitext(e.name)[1].casefold()
+            if ext in VIDEO_EXT:
+                videos.append(e)
+            elif ext in IMAGE_EXT:
+                images.append(e.name)
+        rel = folder.relative_to(root)
+        for d in subdirs:
+            if d.name.casefold() in SKIP_DIRS:
+                continue
+            if not rel.parts and d.name.casefold() in skip_top:
+                continue
+            stack.append(Path(d.path))
+        if not videos or not rel.parts:
+            continue
+        vids = []
+        for v in sorted(videos, key=lambda e: e.name.casefold()):
+            try:
+                vids.append(_video(v))
+            except OSError:
+                continue
+        if not vids:
+            continue
+        title, year, tags = parse_folder(rel.parts[-1])
+        sub = [p for p in rel.parts[1:-1] if p.casefold() != "filme"]
+        path = rel.as_posix()
+        films.append({
+            "id": film_id(path),
+            "path": path,
+            "genre": rel.parts[0],
+            "sub": " / ".join(sub),
+            "folder": rel.parts[-1],
+            "title": title,
+            "year": year,
+            "tags": tags,
+            "covers": sorted(images, key=_cover_order),
+            "videos": vids,
+        })
+    return films
+
+
+def signature(film: dict[str, Any]) -> str:
+    """Changes when the video files change; ends an override."""
+    return ";".join(f"{v['file']}:{v['size']}" for v in film["videos"])
+
+
+def _rate_video(v: dict[str, Any]) -> tuple[str, str]:
+    if not v.get("checked"):
+        return UNKNOWN, "noch nicht geprüft"
+    if not v.get("probe_ok"):
+        return BROKEN, "nicht lesbar" + (f": {v['probe_error']}" if v.get("probe_error") else "")
+    if v.get("decode_errors"):
+        return BROKEN, f"{v['decode_errors']} Dekodierfehler"
+    if not v.get("codec"):
+        return BROKEN, "keine Videospur"
+    limit = BITRATE_LIMITS.get(v["codec"], DEFAULT_LIMIT)
+    kbps = v.get("kbps") or 0
+    res = f"{v.get('width')}×{v.get('height')} {v['codec']} {kbps} kbit/s"
+    if kbps and kbps < limit:
+        return WEAK, f"{res} (unter {limit} kbit/s)"
+    return GOOD, res
+
+
+def rate(film: dict[str, Any], override: str | None = None) -> dict[str, Any]:
+    """Rating of a film from its (non-upscaled) videos; worst part counts."""
+    vids = [v for v in film["videos"] if not v.get("upscaled")] or film["videos"]
+    rated = [_rate_video(v) for v in vids]
+    level, reason = min(rated, key=lambda r: _RANK[r[0]])
+    if level in (GOOD, UNKNOWN) and any(t.casefold() in WEAK_TAGS for t in film["tags"]):
+        level, reason = WEAK, "als " + ", ".join(film["tags"]) + " markiert"
+    auto = level
+    if override in (GOOD, WEAK):
+        level = override
+    pending = level != BROKEN and any(v.get("checked") and not v.get("decoded") for v in vids)
+    return {"quality": level, "auto_quality": auto, "reason": reason, "override": override,
+            "decode_pending": pending}
+
+
+def tokens(text: str | None) -> set[str]:
+    return set(norm(text).split())
+
+
+def matches(local: set[str], shop: set[str], allowed: set[str]) -> bool:
+    """Folder words all in the shop title; the shop title adds only label or
+    filler words."""
+    if not local or not local - STOP_WORDS:
+        return False
+    return local <= shop and shop - local <= allowed | STOP_WORDS
+
+
+def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": film["id"],
+        "path": film["path"],
+        "genre": film["genre"],
+        "sub": film["sub"],
+        "folder": film["folder"],
+        "year": film["year"],
+        "tags": film["tags"],
+        **rating,
+        "videos": film["videos"],
+    }

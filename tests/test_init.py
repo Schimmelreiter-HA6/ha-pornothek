@@ -336,3 +336,39 @@ async def test_remove_needs_admin(hass: HomeAssistant, aioclient_mock, hass_ws_c
     await ws.send_json({"id": 1, "type": "pornothek/remove_wish", "title_key": "xj-1625989", "shop": "xjuggler"})
     res = await ws.receive_json()
     assert not res["success"] and res["error"]["code"] == "unauthorized"
+
+
+async def test_collection_api(hass: HomeAssistant, aioclient_mock, hass_ws_client, hass_client, tmp_path) -> None:
+    from tests.test_collection import _film, _probe
+
+    mock_xj(aioclient_mock)
+    await setup_entry(hass)
+    root = tmp_path / "Genres"
+    _film(root, "Amateure/Filme/Nur hier", "n.mp4", _probe("h264", 3000),
+          covers=("Nur hier - Cover 1 - Front.jpg",))
+    _film(root, "Klassiker/Filme/Alt", "a.avi", _probe("mpeg4", 900))
+    hub = hass.data[DOMAIN]
+    hub.local_root = root
+    res = await hass.services.async_call(DOMAIN, "scan_collection", {}, blocking=True, return_response=True)
+    assert res == {"films": 2}
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "pornothek/titles", "status": ["lokal"], "genre": "Amateure"})
+    res = (await ws.receive_json())["result"]
+    assert res["total"] == 1 and res["counts"]["genres"] == {"Amateure": 1, "Klassiker": 1}
+    assert res["counts"]["quality"]["gut"] == 1 and res["counts"]["quality"]["schwach"] == 0  # within the genre
+    item = res["items"][0]
+    assert item["local_quality"] == "gut" and item["image_urls"][0].startswith("/api/pornothek/local/")
+    client = await hass_client()
+    resp = await client.get(item["image_urls"][0])
+    assert resp.status == 200
+
+    await ws.send_json({"id": 2, "type": "pornothek/titles", "status": ["lokal"], "quality": "schwach"})
+    weak = (await ws.receive_json())["result"]["items"][0]
+    await ws.send_json({"id": 3, "type": "pornothek/local_quality", "film": weak["local"][0]["id"], "value": "gut"})
+    assert (await ws.receive_json())["success"]
+    await ws.send_json({"id": 4, "type": "pornothek/title", "title_key": weak["id"]})
+    detail = (await ws.receive_json())["result"]
+    assert detail["local_quality"] == "gut" and detail["local"][0]["override"] == "gut"
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        assert await hass.config_entries.async_unload(entry.entry_id)

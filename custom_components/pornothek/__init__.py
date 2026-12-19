@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 import aiohttp
@@ -11,15 +12,16 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .client import SiteClient
-from .const import CARD_URL, CONF_SITE, DATA_DIR, DOMAIN, VERSION
+from .const import CARD_URL, CONF_SITE, DATA_DIR, DOMAIN, LOCAL_SCAN_HOURS, VERSION
 from .coordinator import Hub, PtCoordinator
 from .store import Store
-from .views import CoverView, async_register_websocket
+from .views import CoverView, LocalCoverView, async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR]
@@ -34,7 +36,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if "frontend" in hass.config.components:
         add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     hass.http.register_view(CoverView(hass))
+    hass.http.register_view(LocalCoverView(hass))
     async_register_websocket(hass)
+
+    async def scan_collection(call: ServiceCall) -> dict:
+        hub = hass.data.get(DOMAIN)
+        films = await hub.scan_collection() if hub else None
+        return {"films": films}
+
+    hass.services.async_register(
+        DOMAIN, "scan_collection", scan_collection, supports_response=SupportsResponse.OPTIONAL
+    )
     return True
 
 
@@ -50,6 +62,15 @@ async def _hub(hass: HomeAssistant) -> Hub:
             store = await hass.async_add_executor_job(Store, base)
             hub = Hub(hass, store)
             hass.data[DOMAIN] = hub
+
+            async def _scan(_now=None) -> None:
+                await hub.scan_collection()
+
+            # The collection is read a while after start and then once a day.
+            hub.unsubs = [
+                async_call_later(hass, timedelta(minutes=3), _scan),
+                async_track_time_interval(hass, _scan, timedelta(hours=LOCAL_SCAN_HOURS)),
+            ]
     return hub
 
 
@@ -96,6 +117,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if ok and hub:
         hub.coordinators.pop(entry.entry_id, None)
         if not hub.coordinators:
+            for unsub in getattr(hub, "unsubs", []):
+                unsub()
             await hub.async_stop()
             hass.data.pop(DOMAIN, None)
     return ok

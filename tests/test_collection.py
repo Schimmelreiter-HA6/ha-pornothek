@@ -1,0 +1,111 @@
+"""The film collection: folder names, quality rating, matching, store and API."""
+
+import json
+from pathlib import Path
+
+from custom_components.pornothek import collection as col
+from custom_components.pornothek.store import Store
+
+CCC = "Klassiker (CCC)/Filme/Bestsellers"
+
+
+def _film(root: Path, rel: str, video: str, probe: dict | None, decode: dict | None = None,
+          size: int = 1000, covers: tuple[str, ...] = ()) -> Path:
+    folder = root / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / video).write_bytes(b"v" * size)
+    for c in covers:
+        (folder / c).write_bytes(b"\xff\xd8jpeg")
+    if probe is not None:
+        rec = {"schema": 1, "file": video, "size": size, "upscaled": "Wiederherstellungsmodell" in video,
+               "probe": probe, "decode": decode}
+        (folder / (video + col.SIDECAR)).write_text(json.dumps(rec), encoding="utf-8-sig")
+    return folder
+
+
+def _probe(codec: str, kbps: int, w: int = 512, h: int = 384) -> dict:
+    return {"ok": True, "container": "avi", "duration_s": 3600,
+            "video": {"codec": codec, "width": w, "height": h, "bitrate": kbps * 1000}, "audio": []}
+
+
+def test_parse_folder():
+    assert col.parse_folder("Bestsellers 236") == ("Bestsellers 236", None, [])
+    assert col.parse_folder("Lolita 12 (1979) (LQ English Dub)") == ("Lolita 12", "1979", ["LQ English Dub"])
+    assert col.parse_folder("Film (Alternative Version 2)") == ("Film", None, ["Alternative Version 2"])
+    # Parentheses that belong to the title stay.
+    assert col.parse_folder("Sex (in Paris) (DVD-Rip)") == ("Sex (in Paris)", None, ["DVD-Rip"])
+
+
+def test_matching_rules():
+    allowed = col.tokens("Color Climax")
+    shop = col.tokens("Color Climax Bestsellers Video 236")
+    assert col.matches(col.tokens("Bestsellers 236"), shop, allowed)
+    assert not col.matches(col.tokens("Bestsellers 23"), shop, allowed)
+    # 'Teenage' is not a filler word: a different series.
+    assert not col.matches(col.tokens("Bestsellers 236"), col.tokens("Color Climax Teenage Bestsellers 236"), allowed)
+    assert not col.matches(col.tokens("Video"), shop, allowed)
+
+
+def test_scan_and_rating(tmp_path):
+    root = tmp_path / "Genres"
+    _film(root, f"{CCC}/Bestsellers 236", "Bestsellers 236.avi", _probe("mpeg4", 1300),
+          covers=("Bestsellers 236 - Cover 2 - Back.jpg", "Bestsellers 236 - Cover 1 - Front.jpg"))
+    # Upscale next to its source: the 512x384 source decides.
+    f = _film(root, f"{CCC}/Bestsellers 245", "Bestsellers 245.avi", _probe("mpeg4", 1200))
+    (f / "Bestsellers 245_Allgemeines Wiederherstellungsmodell_2048x1536.mp4").write_bytes(b"u" * 10)
+    _film(root, f"{CCC}/Bestsellers 231", "Bestsellers 231.mp4", _probe("h264", 3000, 640, 480),
+          decode={"error_count": 0, "errors": []})
+    _film(root, f"{CCC}/Bestsellers 257", "Bestsellers 257.mpg", _probe("mpeg1video", 5000),
+          decode={"error_count": 3, "errors": ["[mp2] Header missing"]})
+    _film(root, "Klassiker (CCC)/Filme/Bestsellers/Bestsellers 300 (TV-Rip)", "x.mp4", _probe("h264", 4000))
+    _film(root, "Neu/Filme/Ungeprüft", "u.mkv", None)
+    _film(root, "Klassiker (CCC)/Clips/Clip 1", "c.mp4", _probe("h264", 4000))
+    _film(root, "Zoophilia/Filme/X", "z.mp4", _probe("h264", 4000))
+
+    films = {f["title"]: f for f in col.scan(root, ["Zoophilia"])}
+    assert set(films) == {"Bestsellers 236", "Bestsellers 245", "Bestsellers 231", "Bestsellers 257",
+                          "Bestsellers 300", "Ungeprüft"}
+    b236 = films["Bestsellers 236"]
+    assert b236["genre"] == "Klassiker (CCC)" and b236["sub"] == "Bestsellers"
+    assert b236["covers"][0].endswith("Front.jpg")
+    q = {t: col.rate(f)["quality"] for t, f in films.items()}
+    assert q == {"Bestsellers 236": "schwach", "Bestsellers 245": "schwach", "Bestsellers 231": "gut",
+                 "Bestsellers 257": "defekt", "Bestsellers 300": "schwach", "Ungeprüft": "unbekannt"}
+    assert col.rate(films["Bestsellers 236"], "gut")["quality"] == "gut"
+    assert col.rate(films["Bestsellers 300"])["decode_pending"]
+
+
+def test_store_marks_local_duplicates(tmp_path):
+    root = tmp_path / "Genres"
+    _film(root, f"{CCC}/Bestsellers 236", "b.avi", _probe("mpeg4", 1300))
+    _film(root, f"{CCC}/Bestsellers 231", "b.mp4", _probe("h264", 3000))
+    _film(root, "Amateure/Filme/Nur hier", "n.mp4", _probe("h264", 3000), covers=("Nur hier - Cover 1 - Front.jpg",))
+    store = Store(tmp_path / "data")
+    items = [
+        {"key": "xj-236", "shop": "xjuggler", "name": "Color Climax Bestsellers Video 236", "label": "Color Climax"},
+        {"key": "xj-231", "shop": "xjuggler", "name": "Color Climax Bestsellers Video 231", "label": "Color Climax"},
+    ]
+    store.save_wishlist("xjuggler", "a", items)
+    store.save_local(col.scan(root))
+    store.rebuild_index(14)
+    by = {e["id"]: e for e in store.index}
+    # Only a poor copy at home: still worth buying.
+    assert "lokal" in by["xj-236"]["status"] and not by["xj-236"]["duplicate"]
+    assert by["xj-231"]["duplicate"] and by["xj-231"]["dup_reason"] == "lokal"
+    own = next(e for e in store.index if e["name"] == "Nur hier")
+    assert own["status"] == ["lokal"] and own["genres"] == ["Amateure"] and own["local_images"][1] == 1
+
+    # The owner accepts the poor copy; a new digitisation ends that verdict.
+    fid = by["xj-236"]["local"][0]["id"]
+    assert store.set_override(fid, "gut")
+    store.rebuild_index(14)
+    assert store.entry("xj-236")["duplicate"]
+    (root / CCC / "Bestsellers 236" / "b.avi").write_bytes(b"new" * 999)
+    store.save_local(col.scan(root))
+    store.rebuild_index(14)
+    assert not store.entry("xj-236")["duplicate"]
+    store.close()
+    # Films survive a restart.
+    again = Store(tmp_path / "data")
+    assert len(again.local) == 3
+    again.close()

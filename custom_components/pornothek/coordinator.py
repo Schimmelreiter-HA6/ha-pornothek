@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -12,13 +13,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from . import parsers
+from . import collection, parsers
 from .client import AuthError, SiteClient, SiteError
 from .const import (
     CATALOG_OE,
     CATALOG_VOD,
-    SITE_JEEDOO,
-    VOD_IMG,
     CONF_SCAN_HOURS,
     CONF_TRANSIT_DAYS,
     DEFAULT_SCAN_HOURS,
@@ -28,10 +27,14 @@ from .const import (
     EVENT_UPDATED,
     EVENT_WISHLIST,
     IMAGE_PAUSE,
+    LOCAL_EXCLUDE,
+    LOCAL_ROOT,
     MIN_IMAGE_BYTES,
     REQUEST_PAUSE,
+    SITE_JEEDOO,
     SITE_XJUGGLER,
     SITES,
+    VOD_IMG,
 )
 from .store import Store
 
@@ -47,7 +50,43 @@ class Hub:
         self.store = store
         self.coordinators: dict[str, PtCoordinator] = {}
         self._task: asyncio.Task | None = None
+        self._scan: asyncio.Task | None = None
         self.transit_days = DEFAULT_TRANSIT_DAYS
+        self.local_root = Path(LOCAL_ROOT)
+
+    async def scan_collection(self) -> int | None:
+        """Read the film collection; None when the share is not mounted."""
+        if self._scan and not self._scan.done():
+            return await asyncio.shield(self._scan)
+        self._scan = self.hass.async_create_background_task(
+            self._do_scan(), f"{DOMAIN}_collection"
+        )
+        return await asyncio.shield(self._scan)
+
+    async def _do_scan(self) -> int | None:
+        if not await self.run(self.local_root.is_dir):
+            _LOGGER.debug("Collection %s not mounted, not scanned", self.local_root)
+            return None
+        try:
+            films = await self.run(collection.scan, self.local_root, LOCAL_EXCLUDE)
+        except Exception:  # noqa: BLE001 - a broken share must not take the shop data down
+            _LOGGER.exception("Reading the collection failed")
+            return None
+        if not films and self.store.local:
+            # An empty result next to a full collection before means the share
+            # dropped out (an enclosure reset); keep what we had.
+            _LOGGER.warning("Collection %s looks empty, keeping the last scan", self.local_root)
+            return None
+        await self.run(self.store.save_local, films)
+        await self.rebuild()
+        _LOGGER.info("Collection read: %s films", len(films))
+        return len(films)
+
+    async def set_quality(self, fid: str, value: str | None) -> bool:
+        ok = await self.run(self.store.set_override, fid, value)
+        if ok:
+            await self.rebuild()
+        return ok
 
     async def run(self, func, *args):
         return await self.hass.async_add_executor_job(func, *args)
@@ -186,8 +225,9 @@ class Hub:
         return done  # 0 while the image server is down: stop, retry next cycle
 
     async def async_stop(self) -> None:
-        if self._task:
-            self._task.cancel()
+        for task in (self._task, self._scan):
+            if task:
+                task.cancel()
         await self.run(self.store.close)
 
 
