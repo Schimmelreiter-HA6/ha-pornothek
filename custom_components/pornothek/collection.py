@@ -492,6 +492,7 @@ def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
         "tags": film["tags"],
         **rating,
         "pictures": film.get("pictures", 0),
+        "single_file": film.get("dir", film["path"]) != film["path"],
         "scenes": film.get("scenes", False),
         "videos": film["videos"],
     }

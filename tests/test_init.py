@@ -400,9 +400,24 @@ async def test_search_and_fetch_covers(hass: HomeAssistant, aioclient_mock, hass
     assert res["written"] == ["Load Sharing 2 - Cover 1 - Front.jpg", "Load Sharing 2 - Cover 2 - Back.jpg"]
     assert (folder / "Load Sharing 2 - Cover 1 - Front.jpg").read_bytes() == JPEG
     assert hub.store.local_by_id[film["id"]]["covers"][0] == "Load Sharing 2 - Cover 1 - Front.jpg"
-    # Nothing is overwritten.
+    # Nothing is overwritten unless asked for.
     await ws.send_json({"id": 3, "type": "pornothek/fetch_covers", "film": film["id"], "key": hits[0]["key"]})
     assert (await ws.receive_json())["result"]["written"] == []
+    # An own scan under another title: offered side by side, replaced only on request.
+    (folder / "Load Sharing 2 - Cover 1 - Front.jpg").unlink()
+    (folder / "LS2 (1999) - Cover 1 - Front.jpg").write_bytes(b"own scan")
+    await hub.run(hub.store.refresh_covers, root, film["id"])
+    await ws.send_json({"id": 4, "type": "pornothek/cover_preview", "film": film["id"], "key": hits[0]["key"]})
+    plan = (await ws.receive_json())["result"]["covers"]
+    assert [(c["role"], c["existing"]) for c in plan] == [
+        ("Cover 1 - Front", "LS2 (1999) - Cover 1 - Front.jpg"),
+        ("Cover 2 - Back", "Load Sharing 2 - Cover 2 - Back.jpg"),
+    ]
+    assert plan[0]["existing_url"].startswith("/api/pornothek/local/") and plan[0]["url"].endswith(".jpg")
+    await ws.send_json({"id": 5, "type": "pornothek/fetch_covers", "film": film["id"], "key": hits[0]["key"],
+                        "roles": ["Cover 1 - Front"]})
+    assert (await ws.receive_json())["result"]["written"] == ["LS2 (1999) - Cover 1 - Front.jpg"]
+    assert (folder / "LS2 (1999) - Cover 1 - Front.jpg").read_bytes() == JPEG
     for entry in hass.config_entries.async_entries(DOMAIN):
         assert await hass.config_entries.async_unload(entry.entry_id)
 

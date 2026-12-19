@@ -176,6 +176,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_local_quality)
     websocket_api.async_register_command(hass, ws_search)
     websocket_api.async_register_command(hass, ws_fetch_covers)
+    websocket_api.async_register_command(hass, ws_cover_preview)
     websocket_api.async_register_command(hass, ws_add_wish)
 
 
@@ -386,7 +387,34 @@ async def ws_search(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Non
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/fetch_covers", vol.Required("film"): str, vol.Required("key"): str}
+    {vol.Required("type"): f"{DOMAIN}/cover_preview", vol.Required("film"): str, vol.Required("key"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_preview(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """What 'take the covers' would do: shop picture next to the scan it replaces."""
+    hub = hass.data.get(DOMAIN)
+    plan = (await hub.cover_plan(msg["film"], msg["key"])
+            if hub and valid_key(msg["film"]) and valid_key(msg["key"]) else None)
+    if plan is None:
+        connection.send_error(msg["id"], "not_found", "Film oder Titel nicht gefunden")
+        return
+    covers = hub.store.local_by_id[msg["film"]]["covers"]
+    for item in plan:
+        n = covers.index(item["existing"]) if item["existing"] in covers else None
+        item["existing_url"] = (
+            _sign(hass, connection, msg["film"], n + 1, LOCAL_COVER_URL)[n] if n is not None else None
+        )
+    connection.send_result(msg["id"], {"covers": plan})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/fetch_covers",
+        vol.Required("film"): str,
+        vol.Required("key"): str,
+        vol.Optional("roles"): [str],
+    }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -397,7 +425,7 @@ async def ws_fetch_covers(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         connection.send_error(msg["id"], "not_found", "Film nicht gefunden")
         return
     try:
-        written = await hub.fetch_covers(msg["film"], msg["key"])
+        written = await hub.fetch_covers(msg["film"], msg["key"], msg.get("roles"))
     except OSError as err:
         connection.send_error(msg["id"], "write_failed", f"Speichern im Filmordner fehlgeschlagen: {err}")
         return

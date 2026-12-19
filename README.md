@@ -126,7 +126,8 @@ Admins setzen einen Treffer mit „♥ Auf die Wunschliste“ direkt auf die Wun
 Fehlen einem Film die Cover, holt „Cover aus Shop holen“ sie vom gewählten Treffer in den
 Filmordner (nur Admins): von xjuggler und jeedoo `<Titel> - Cover 1 - Front.jpg` und
 `<Titel> - Cover 2 - Back.jpg`, von OpenErotik das ganze Cover als `<Titel> - Covers.jpg`
-(mit Shop-Wasserzeichen). Vorhandene Dateien werden nie überschrieben. Dafür muss die Freigabe
+(mit Shop-Wasserzeichen). Gibt es die Seite schon (`… - Cover 1 - Front.jpg` usw., auch unter anderem Titel), stehen
+Shop-Bild und vorhandenes Bild nebeneinander, und man wählt, welches bleibt; ohne diese Wahl wird nichts überschrieben. Dafür muss die Freigabe
 beschreibbar eingebunden sein.
 
 ## Sensoren und Ereignis

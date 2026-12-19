@@ -114,15 +114,16 @@ class Hub:
             self.hass.async_create_task(coord.async_request_refresh())
         return ok
 
-    async def fetch_covers(self, fid: str, key: str) -> list[str]:
-        """Store the cover pictures of shop title `key` in the folder of a
-        collection entry, named like the owner's own scans. Existing files
-        are kept."""
+    async def cover_plan(self, fid: str, key: str) -> list[dict[str, Any]] | None:
+        """Cover pictures shop title `key` offers for a collection entry, each
+        with the file it would go to and whether that file exists already.
+        Blocking work in the executor; None when the entry or title is unknown."""
         film = self.store.local_by_id.get(fid)
         catalog, _, raw = key.partition("-")
         client = self._client_for(catalog)
-        if film is None or client is None or not raw.isdigit() or catalog == CATALOG_VOD:
-            return []
+        if (film is None or client is None or not raw.isdigit() or catalog == CATALOG_VOD
+                or film.get("dir", film["path"]) != film["path"]):
+            return None
         pid = int(raw)
         if catalog == CATALOG_OE:
             details = await client.product(pid)
@@ -132,19 +133,39 @@ class Hub:
             img = client.img_base
             covers = [("Cover 1 - Front", f"{img}/600/{pid}.jpg"),
                       ("Cover 2 - Back", f"{img}/600/{pid}_1.jpg")]
-        folder = self.local_root / film.get("dir", film["path"])
+        folder = self.local_root / film["path"]
+        names = await self.run(_image_names, folder)
         title = re.sub(r'[\\/:*?"<>|]', "_", film["title"]).strip(" .")
-        written = []
+        plan = []
         for role, url in covers:
-            target = folder / f"{title} - {role}.jpg"
-            if await self.run(target.exists):
+            # An existing scan of the same side, whatever title it was named with.
+            existing = next((n for n in names if n.casefold().endswith(f" - {role}.jpg".casefold())), None)
+            plan.append({"role": role, "url": url, "file": existing or f"{title} - {role}.jpg",
+                         "existing": existing})
+        return plan
+
+    async def fetch_covers(self, fid: str, key: str, roles: list[str] | None = None) -> list[str]:
+        """Store the cover pictures of shop title `key` in the folder of a
+        collection entry, named like the owner's own scans. Without `roles`
+        only missing pictures are added; roles listed replace existing ones."""
+        plan = await self.cover_plan(fid, key)
+        if not plan:
+            return []
+        catalog = key.split("-", 1)[0]
+        client = self._client_for(catalog)
+        folder = self.local_root / self.store.local_by_id[fid]["path"]
+        written = []
+        for item in plan:
+            if roles is None and item["existing"]:
                 continue
-            data = await client.image(url)
+            if roles is not None and item["role"] not in roles:
+                continue
+            data = await client.image(item["url"])
             if not data or len(data) < MIN_IMAGE_BYTES or (
                     catalog == CATALOG_OE and await self.run(is_placeholder, data)):
                 continue
-            await self.run(_write, target, data)
-            written.append(target.name)
+            await self.run(_write, folder / item["file"], data)
+            written.append(item["file"])
         if written:
             await self.run(self.store.refresh_covers, self.local_root, fid)
             await self.rebuild()
@@ -313,6 +334,10 @@ def is_placeholder(data: bytes) -> bool:
         return False
     total = sum(hist)
     return total > 0 and sum(hist[230:]) / total > 0.6
+
+
+def _image_names(folder) -> list[str]:
+    return [p.name for p in folder.iterdir() if p.is_file() and p.suffix.casefold() in (".jpg", ".jpeg", ".png", ".webp")]
 
 
 def _write(path, data: bytes) -> None:

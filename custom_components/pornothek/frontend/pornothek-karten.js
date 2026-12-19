@@ -77,6 +77,14 @@ input { width:100%; box-sizing:border-box; }
 .hit { border:1px solid var(--divider-color); border-radius:8px; padding:6px; font-size:12px; display:flex; flex-direction:column; gap:3px; }
 .hit img { width:100%; aspect-ratio:5/7; object-fit:contain; background:rgba(127,127,127,.12); border-radius:4px; }
 .hit .nm { font-weight:600; font-size:13px; line-height:1.25; }
+.cmp { border:1px solid var(--primary-color); border-radius:8px; padding:10px; margin:8px 0; }
+.crow { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-start; padding:6px 0; border-bottom:1px solid var(--divider-color); }
+.crow:last-of-type { border-bottom:0; }
+.crow figure { margin:0; width:180px; font-size:12px; }
+.crow figure img { width:100%; max-height:260px; object-fit:contain; background:rgba(127,127,127,.12); border-radius:4px; }
+.crow .opts input { width:auto; margin-right:6px; }
+.crow .opts label { display:flex; align-items:center; }
+.crow .opts { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:200px; }
 .sbar { display:flex; gap:6px; margin-top:8px; }
 .sbar input { flex:1; }
 .qbtn { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
@@ -454,7 +462,7 @@ class PornothekKarten extends HTMLElement {
       ${f.path ? `<div class="path"><a href="${esc(openUrl(f.path))}" title="Im Explorer öffnen">📂 ${esc(winPath(f.path))}</a><button class="copy" data-path="${esc(winPath(f.path))}">Pfad kopieren</button></div>` : ""}
       ${vids}
       <div class="qbtn"><button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}">In den Shops suchen</button>${
-        admin && !f.pictures && ["film", "magazin"].includes(f.kind || "film")
+        admin && !f.single_file && ["film", "magazin"].includes(f.kind || "film")
           ? `<button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}" data-cover="1">Cover aus Shop holen</button>` : ""}</div>
       <div class="search" data-film="${esc(f.id)}"></div>
       ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
@@ -462,7 +470,7 @@ class PornothekKarten extends HTMLElement {
 
   _searchPanel(box, film, query, coverMode, done) {
     const admin = this._hass.user && this._hass.user.is_admin;
-    const canCover = admin && !film.pictures && ["film", "magazin"].includes(film.kind || "film");
+    const canCover = admin && !film.single_file && ["film", "magazin"].includes(film.kind || "film");
     box.innerHTML = `<div class="sbar"><input type="search" value="${esc(query)}"><button class="copy go">Suchen</button></div>
       <div class="small info"></div><div class="hits"></div>`;
     const input = box.querySelector("input");
@@ -509,26 +517,59 @@ class PornothekKarten extends HTMLElement {
         b.addEventListener("click", async () => {
           const h = hits[+b.dataset.i];
           b.disabled = true;
-          b.textContent = "Wird gespeichert …";
+          let plan;
           try {
-            const r = await this._hass.connection.sendMessagePromise({ type: "pornothek/fetch_covers", film: film.id, key: h.key });
-            if (!r.written.length) {
-              b.textContent = "Kein Cover geladen";
-              return;
-            }
-            window.alert(`Im Filmordner gespeichert:\n${r.written.join("\n")}`);
-            done();
+            plan = (await this._hass.connection.sendMessagePromise({ type: "pornothek/cover_preview", film: film.id, key: h.key })).covers;
           } catch (err) {
             b.disabled = false;
-            b.textContent = "Cover übernehmen";
-            window.alert(`Cover holen hat nicht geklappt: ${err.message || err.code || err}`);
+            window.alert(`Cover aus ${SHOP_NAMES[h.shop] || h.shop} nicht verfügbar: ${err.message || err.code || err}`);
+            return;
           }
+          b.disabled = false;
+          this._coverCompare(box, film, h, plan, done);
         })
       );
     };
     box.querySelector(".go").addEventListener("click", run);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
     run();
+  }
+
+  _coverCompare(box, film, hit, plan, done) {
+    box.querySelector(".cmp")?.remove();
+    const cmp = document.createElement("div");
+    cmp.className = "cmp";
+    cmp.innerHTML = `<b>Cover von ${esc(SHOP_NAMES[hit.shop] || hit.shop)}: ${esc(hit.name)}</b>` +
+      plan.map((c, i) => `<div class="crow">
+        <figure><img src="${esc(c.url)}" alt="" referrerpolicy="no-referrer"><figcaption>Shop · ${esc(c.role)}</figcaption></figure>
+        ${c.existing ? `<figure>${c.existing_url ? `<img src="${esc(c.existing_url)}" alt="">` : ""}<figcaption>Vorhanden · ${esc(c.existing)}</figcaption></figure>` : ""}
+        <div class="opts">${c.existing
+          ? `<label><input type="radio" name="c${i}" value="keep" checked> Vorhandenes behalten</label>
+             <label><input type="radio" name="c${i}" value="shop"> Durch Shop-Bild ersetzen</label>`
+          : `<label><input type="checkbox" name="c${i}" checked> Übernehmen als „${esc(c.file)}“</label>`}</div></div>`).join("") +
+      `<div class="qbtn"><button class="copy save">Speichern</button><button class="copy cancel">Abbrechen</button></div>`;
+    box.insertBefore(cmp, box.querySelector(".hits"));
+    cmp.scrollIntoView({ block: "nearest" });
+    cmp.querySelector(".cancel").addEventListener("click", () => cmp.remove());
+    cmp.querySelector(".save").addEventListener("click", async (e) => {
+      const roles = plan.filter((c, i) => {
+        const el = c.existing ? cmp.querySelector(`input[name="c${i}"]:checked`) : cmp.querySelector(`input[name="c${i}"]`);
+        return c.existing ? el && el.value === "shop" : el && el.checked;
+      }).map((c) => c.role);
+      if (!roles.length) {
+        cmp.remove();
+        return;
+      }
+      e.target.disabled = true;
+      try {
+        const r = await this._hass.connection.sendMessagePromise({ type: "pornothek/fetch_covers", film: film.id, key: hit.key, roles });
+        window.alert(r.written.length ? `Im Filmordner gespeichert:\n${r.written.join("\n")}` : "Kein Bild geladen.");
+        if (r.written.length) done();
+      } catch (err) {
+        e.target.disabled = false;
+        window.alert(`Cover holen hat nicht geklappt: ${err.message || err.code || err}`);
+      }
+    });
   }
 
   async _open(id) {
