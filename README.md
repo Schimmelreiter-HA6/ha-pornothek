@@ -104,7 +104,7 @@ der Shop-Titel nur Label- oder Füllwörter hinzufügt („Color Climax Bestsell
 Qualität vor und steht er noch auf einer Wunschliste oder im Warenkorb, gilt er als doppelt.
 Magazine zählen ohne Bewertung als vorhanden. Als Bilder zeigt die Karte ihre ersten beiden Seiten: bei Scan-Ordnern die Dateien mit den niedrigsten Seitennummern, bei PDF, EPUB und CBZ die ersten beiden Seiten der Datei (gerendert beim Anzeigen, zwischengespeichert in `/tmp`). Die Karte zeigt mit `status: lokal` die Sammlung nach
 Art (mehrere gleichzeitig wählbar), Genre und Bewertung; optional `kinds: [film, clip, bilder, magazin]`
-und `genre: <Ordner>` als Vorbelegung.
+und `genre: <Ordner>` als Vorbelegung. Zusätzlich lässt sich nach „Mit Cover“ / „Ohne Cover“ filtern; es zählen Bilddateien im Ordner (`cover: with|without`), nicht Bilder aus einem Shop.
 
 ### Ordner öffnen
 

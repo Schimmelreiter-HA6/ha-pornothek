@@ -143,6 +143,9 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
     kinds = msg.get("kinds") or []
     if kinds and not set(kinds) & set(item.get("kinds", ())):
         return False
+    cover = msg.get("cover", "all")
+    if cover != "all" and (not item.get("local") or bool(item.get("local_cover")) != (cover == "with")):
+        return False
     quality = msg.get("quality", "all")
     if quality != "all" and item.get("local_quality") != quality:
         return False
@@ -192,6 +195,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         vol.Optional("duplicates", default=False): bool,
         vol.Optional("genre", default="all"): str,
         vol.Optional("kinds", default=[]): [vol.In(collection.KINDS)],
+        vol.Optional("cover", default="all"): vol.In(["all", "with", "without"]),
         vol.Optional("quality", default="all"): vol.In(["all", *collection.QUALITIES]),
         vol.Optional("sort", default="date"): vol.In(list(SORTS)),
         vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
@@ -207,7 +211,7 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     index = hub.store.index
     # Counts for the filter chips, each ignoring its own filter.
     base = {**msg, "status": [], "availability": "all", "duplicates": False,
-            "genre": "all", "quality": "all", "kinds": []}
+            "genre": "all", "quality": "all", "kinds": [], "cover": "all"}
     pool = [x for x in index if _match(x, base)]
     counts = {"all": len(pool), "doppelt": sum(bool(x.get("duplicate")) for x in pool)}
     for st in STATUSES:
@@ -220,8 +224,11 @@ def ws_titles(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     counts["wish_all"] = len(wish_pool)
     # Genres and ratings of the collection, for the 'Lokal' view.
     local_pool = [x for x in index if x.get("local")
-                  and _match(x, {**msg, "genre": "all", "quality": "all", "kinds": []})]
+                  and _match(x, {**msg, "genre": "all", "quality": "all", "kinds": [], "cover": "all"})]
     kind_pool = [x for x in local_pool if _match(x, {**msg, "quality": "all", "kinds": []})]
+    cover_pool = [x for x in local_pool if _match(x, {**msg, "cover": "all"})]
+    counts["cover"] = {"all": len(cover_pool), "with": sum(bool(x.get("local_cover")) for x in cover_pool)}
+    counts["cover"]["without"] = counts["cover"]["all"] - counts["cover"]["with"]
     counts["kinds"] = {k: sum(k in x["kinds"] for x in kind_pool) for k in collection.KINDS}
     local_pool = [x for x in local_pool if _match(x, {**msg, "genre": "all", "quality": "all"})]
     genres: dict[str, int] = {}

@@ -124,7 +124,7 @@ class PornothekKarten extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._f = { status: "", availability: "all", site: "all", search: "", sort: "date", genre: "all", quality: "all", kinds: [] };
+    this._f = { status: "", availability: "all", site: "all", search: "", sort: "date", genre: "all", quality: "all", kinds: [], cover: "all" };
     this._items = [];
     this._total = 0;
     this._counts = {};
@@ -138,6 +138,7 @@ class PornothekKarten extends HTMLElement {
     if (config.status) this._f.status = config.status;
     if (config.sort) this._f.sort = config.sort;
     if (config.genre) this._f.genre = config.genre;
+    if (["with", "without"].includes(config.cover)) this._f.cover = config.cover;
     if (Array.isArray(config.kinds)) this._f.kinds = config.kinds.filter((k) => k in KINDS);
     this.style.setProperty("--pt-img-h", `${this._config.image_height}px`);
   }
@@ -175,7 +176,7 @@ class PornothekKarten extends HTMLElement {
     root.innerHTML = `<style>${STYLE}</style>
       <div class="bar"><div class="chips" id="status"></div></div>
       <div class="bar"><div class="chips" id="avail"></div></div>
-      <div class="bar" id="localbar"><div class="chips" id="kinds"></div><select id="genre"></select><div class="chips" id="quality"></div></div>
+      <div class="bar" id="localbar"><div class="chips" id="kinds"></div><select id="genre"></select><div class="chips" id="quality"></div><div class="chips" id="cover"></div></div>
       <div class="bar">
         <div class="grow"><input id="search" type="search" placeholder="Titel, Label, Darsteller suchen"></div>
         <select id="site"><option value="all">Alle Shops</option>${Object.entries(SITE_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
@@ -208,7 +209,7 @@ class PornothekKarten extends HTMLElement {
   _set(change) {
     Object.assign(this._f, change);
     if (change.status !== undefined && !["", "wunschliste"].includes(change.status)) this._f.availability = "all";
-    if (change.status !== undefined && change.status !== "lokal") Object.assign(this._f, { genre: "all", quality: "all" });
+    if (change.status !== undefined && change.status !== "lokal") Object.assign(this._f, { genre: "all", quality: "all", cover: "all" });
     this._reload();
   }
 
@@ -224,6 +225,7 @@ class PornothekKarten extends HTMLElement {
       genre: f.genre,
       kinds: f.status === "lokal" ? f.kinds : [],
       quality: f.quality,
+      cover: f.status === "lokal" ? f.cover : "all",
       sort: f.sort,
       offset,
       limit,
@@ -308,6 +310,9 @@ class PornothekKarten extends HTMLElement {
           this._set({ kinds: on });
         })
       );
+      const cv = c.cover || {};
+      r.getElementById("cover").innerHTML =
+        chip("cover", "all", "Cover egal", cv.all) + chip("cover", "with", "Mit Cover", cv.with) + chip("cover", "without", "Ohne Cover", cv.without);
       const q = c.quality || {};
       r.getElementById("quality").innerHTML =
         chip("quality", "all", "Jede Qualität", q.all) +

@@ -469,6 +469,7 @@ class Store:
             entry["local_quality"] = None
             entry["local_images"] = None
             entry["kinds"] = []
+            entry["local_cover"] = False
             index.append(entry)
             for k in keys:
                 by_key[k] = entry
@@ -531,7 +532,7 @@ class Store:
                     "bought_on": None, "in_transit": [], "date": "", "images": 0,
                     "duplicate": False, "dup_reason": None, "local": [], "genres": [],
                     "local_quality": None, "local_images": None, "year": film["year"],
-                    "kinds": [],
+                    "kinds": [], "local_cover": False,
                 }
                 targets = [entry]
                 own[group] = entry
@@ -543,6 +544,8 @@ class Store:
                     e["status"] = sorted([*e["status"], STATUS_LOCAL])
                 if film["genre"] and film["genre"] not in e["genres"]:
                     e["genres"] = sorted([*e["genres"], film["genre"]])
+                if summ["has_cover"]:
+                    e["local_cover"] = True
                 if kind not in e["kinds"]:
                     e["kinds"] = sorted([*e["kinds"], kind])
                 if rating["quality"] and (

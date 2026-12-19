@@ -535,6 +535,8 @@ def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:
         **rating,
         "pictures": film.get("pictures", 0),
         "single_file": film.get("dir", film["path"]) != film["path"],
+        # Picture files in the folder; pages rendered from a PDF do not count.
+        "has_cover": any(not c.startswith(PAGE_MARK) for c in film.get("covers", ())),
         "scenes": film.get("scenes", False),
         "videos": film["videos"],
     }

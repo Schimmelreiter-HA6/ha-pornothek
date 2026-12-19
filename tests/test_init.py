@@ -358,6 +358,10 @@ async def test_collection_api(hass: HomeAssistant, aioclient_mock, hass_ws_clien
     assert res["total"] == 1 and res["counts"]["genres"] == {"Amateure": 1, "Klassiker": 1}
     assert res["counts"]["kinds"] == {"film": 1, "clip": 0, "bilder": 0, "magazin": 0}
     assert "videos" not in res["items"][0]["local"][0]
+    assert res["counts"]["cover"] == {"all": 1, "with": 1, "without": 0}
+    await ws.send_json({"id": 11, "type": "pornothek/titles", "status": ["lokal"], "cover": "without"})
+    nocover = (await ws.receive_json())["result"]
+    assert [x["name"] for x in nocover["items"]] == ["Alt"]
     assert res["counts"]["quality"]["gut"] == 1 and res["counts"]["quality"]["schwach"] == 0  # within the genre
     item = res["items"][0]
     assert item["local_quality"] == "gut" and item["image_urls"][0].startswith("/api/pornothek/local/")
@@ -365,11 +369,11 @@ async def test_collection_api(hass: HomeAssistant, aioclient_mock, hass_ws_clien
     resp = await client.get(item["image_urls"][0])
     assert resp.status == 200
 
-    await ws.send_json({"id": 2, "type": "pornothek/titles", "status": ["lokal"], "quality": "schwach"})
+    await ws.send_json({"id": 22, "type": "pornothek/titles", "status": ["lokal"], "quality": "schwach"})
     weak = (await ws.receive_json())["result"]["items"][0]
-    await ws.send_json({"id": 3, "type": "pornothek/local_quality", "film": weak["local"][0]["id"], "value": "gut"})
+    await ws.send_json({"id": 23, "type": "pornothek/local_quality", "film": weak["local"][0]["id"], "value": "gut"})
     assert (await ws.receive_json())["success"]
-    await ws.send_json({"id": 4, "type": "pornothek/title", "title_key": weak["id"]})
+    await ws.send_json({"id": 24, "type": "pornothek/title", "title_key": weak["id"]})
     detail = (await ws.receive_json())["result"]
     assert detail["local_quality"] == "gut" and detail["local"][0]["override"] == "gut"
     for entry in hass.config_entries.async_entries(DOMAIN):
