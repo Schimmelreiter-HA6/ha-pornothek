@@ -74,7 +74,9 @@ NO_MATCH_GENRES = {"sites"}
 # Words a shop title may carry beyond the folder name without being a
 # different film ("Color Climax Bestsellers Video 236" = "Bestsellers 236").
 STOP_WORDS = {"video", "videos", "vol", "volume", "nr", "no", "dvd", "film", "movie", "the", "xxx",
-              "uncut", "edition", "remastered", "classic", "classics"}
+              "uncut", "edition", "remastered", "classic", "classics",
+              # series brands shops put in front of the title, whatever the label
+              "color", "climax", "blue", "ccc"}
 
 
 def film_id(path: str) -> str:
@@ -263,12 +265,33 @@ def tokens(text: str | None) -> set[str]:
     return set(norm(text).split())
 
 
-def matches(local: set[str], shop: set[str], allowed: set[str]) -> bool:
+def shop_variants(name: str | None) -> list[set[str]]:
+    """Words of a shop title, and of each part between ' - ' ('Color Climax
+    Bestsellers No.239 - Der Original Kult-Porno')."""
+    out = [tokens(name)]
+    parts = [p for p in re.split(r"\s+-\s+", name or "") if p.strip()]
+    if len(parts) > 1:
+        out += [tokens(p) for p in parts]
+    return out
+
+
+def matches(local: set[str], shop: set[str] | list[set[str]], allowed: set[str]) -> bool:
     """Folder words all in the shop title; the shop title adds only label or
-    filler words."""
-    if not local or not local - STOP_WORDS:
+    filler words. A one-word folder name without number must match exactly."""
+    core = local - STOP_WORDS
+    if not core:
         return False
-    return local <= shop and shop - local <= allowed | STOP_WORDS
+    variants = shop if isinstance(shop, list) else [shop]
+    generic = len(core) == 1 and not any(t.isdigit() for t in core)
+    for words in variants:
+        if not local <= words:
+            continue
+        extra = words - local
+        if generic and extra - STOP_WORDS:
+            continue
+        if extra <= allowed | STOP_WORDS:
+            return True
+    return False
 
 
 def summary(film: dict[str, Any], rating: dict[str, Any]) -> dict[str, Any]:

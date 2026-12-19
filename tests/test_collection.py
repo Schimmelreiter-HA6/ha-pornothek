@@ -109,3 +109,17 @@ def test_store_marks_local_duplicates(tmp_path):
     again = Store(tmp_path / "data")
     assert len(again.local) == 3
     again.close()
+
+
+def test_matching_with_brand_and_subtitle():
+    belrose = col.tokens("Belrose")
+    assert col.matches(col.tokens("Bestsellers 239"), col.shop_variants("Color Climax Bestsellers Video 239"), belrose)
+    assert col.matches(col.tokens("Bestsellers 239"),
+                       col.shop_variants("Color Climax Bestsellers No.239 - Der Original Kult-Porno"), col.tokens("EP Video"))
+    assert col.matches(col.tokens("Teenage Bestsellers 259"),
+                       col.shop_variants("Blue Climax Video - Teenage Bestsellers 259"), belrose)
+    assert not col.matches(col.tokens("Bestsellers 259"),
+                           col.shop_variants("Blue Climax Video - Teenage Bestsellers 259"), belrose)
+    # A one-word name only matches that word.
+    assert col.matches(col.tokens("Hardcore"), col.shop_variants("Hardcore"), set())
+    assert not col.matches(col.tokens("Hardcore"), col.shop_variants("Hardcore Teens"), col.tokens("Hardcore Teens"))

@@ -464,9 +464,10 @@ class Store:
         shop = []
         by_token: dict[str, list[int]] = {}
         for i, e in enumerate(index):
-            toks = collection.tokens(e["name"])
+            variants = collection.shop_variants(e["name"])
+            toks = variants[0]
             label = collection.tokens(e["label"]) | collection.tokens(norm_label(e["label"]))
-            shop.append((toks, label))
+            shop.append((variants, label))
             for t in toks:
                 by_token.setdefault(t, []).append(i)
         rank = {q: n for n, q in enumerate(
