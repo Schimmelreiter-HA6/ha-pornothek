@@ -90,6 +90,11 @@ def account_id(cookies: list[dict[str, str]]) -> str | None:
     return next((c["value"] for c in cookies if c["name"] == "u" and "account-dorcel" in c["domain"]), None)
 
 
+def _bare(url: str) -> str:
+    """Address for messages: without query, which may hold a sign-on token."""
+    return url.split("?", 1)[0]
+
+
 def _soup(html: str) -> BeautifulSoup:
     return BeautifulSoup(html, "html.parser")
 
@@ -241,6 +246,17 @@ class DorcelClient:
         if data is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
         method = "POST" if data is not None else "GET"
+        for attempt in (1, 2):
+            try:
+                return await self._follow(url, method, data, headers)
+            except SiteError:
+                if attempt == 2:
+                    raise
+                # One slow answer (as right after a restart) is no reason to give up.
+                await asyncio.sleep(PAUSE * 3)
+        raise SiteError("unreachable")
+
+    async def _follow(self, url: str, method: str, data: str | None, headers: dict[str, str]) -> tuple[int, str]:
         try:
             for _ in range(MAX_REDIRECTS):
                 await self._wait()
@@ -256,11 +272,11 @@ class DorcelClient:
                         continue
                     text = await resp.text(errors="replace")
                     if resp.status >= 500:
-                        raise SiteError(f"{url}: HTTP {resp.status}")
+                        raise SiteError(f"{_bare(url)}: HTTP {resp.status}")
                     return resp.status, text
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise SiteError(f"{url}: {err}") from err
-        raise SiteError(f"{url}: too many redirects")
+            raise SiteError(f"{_bare(url)}: {type(err).__name__} {err}".rstrip()) from err
+        raise SiteError(f"{_bare(url)}: too many redirects")
 
     async def login(self, shop: str | None = None) -> None:
         """Fetch a fresh session through the account server."""

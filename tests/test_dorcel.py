@@ -187,3 +187,16 @@ def test_aliases_match_the_collection(tmp_path: Path):
     assert [f["folder"] for f in entry["local"]] == ["Club Libertin 045 (WebRip)"]
     assert entry["status"] == ["gekauft", "lokal"]
     store.close()
+
+
+async def test_retry_and_no_token_in_messages(hass: HomeAssistant, aioclient_mock) -> None:
+    """A request that times out is tried once more; messages hold no query."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from custom_components.pornothek.client import SiteError
+
+    aioclient_mock.get(re.compile(r"dorcelvision\.com/de/account/\?auth_token="), exc=TimeoutError())
+    client = dorcel.DorcelClient(async_get_clientsession(hass), [])
+    with pytest.raises(SiteError) as err:
+        await client._request(f"{DV}/de/account/?auth_token=SECRET")
+    assert "SECRET" not in str(err.value) and "TimeoutError" in str(err.value)
+    assert aioclient_mock.call_count == 2
