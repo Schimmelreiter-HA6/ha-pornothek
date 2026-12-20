@@ -519,6 +519,8 @@ class Store:
                     by_token.setdefault(t, []).append(i)
             label = collection.tokens(e["label"]) | collection.tokens(norm_label(e["label"]))
             shop.append((variants, label))
+            for t in label:  # a folder may carry the label in front of the title
+                by_token.setdefault(t, []).append(i)
         rank = {q: n for n, q in enumerate(
             [collection.BROKEN, collection.WEAK, collection.UNKNOWN, collection.GOOD])}
         own: dict[str, dict[str, Any]] = {}  # cards of films without shop title

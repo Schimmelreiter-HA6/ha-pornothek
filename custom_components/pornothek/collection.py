@@ -133,6 +133,8 @@ STOP_WORDS = {"video", "videos", "vol", "volume", "nr", "no", "dvd", "film", "mo
               "uncut", "edition", "remastered", "classic", "classics",
               # series brands shops put in front of the title, whatever the label
               "color", "climax", "blue", "ccc"}
+# '&' becomes 'und'; shops write 'and' or 'et' as well.
+SAME_WORDS = {"und": "and", "et": "and"}
 
 
 def film_id(path: str) -> str:
@@ -488,8 +490,10 @@ def rate(film: dict[str, Any], override: str | None = None) -> dict[str, Any]:
 
 
 def tokens(text: str | None) -> set[str]:
-    """Words of a title; leading zeros of numbers do not count ('09' = '9')."""
-    return {t.lstrip("0") or "0" if t.isdigit() else t for t in norm(text).split()}
+    """Words of a title; leading zeros of numbers do not count ('09' = '9'),
+    and a number written onto a word stands apart ('41jährige' = '41 jährige')."""
+    text = re.sub(r"(\d)([a-z])", r"\1 \2", norm(text))
+    return {t.lstrip("0") or "0" if t.isdigit() else SAME_WORDS.get(t, t) for t in text.split()}
 
 
 def shop_variants(name: str | None) -> list[set[str]]:
@@ -504,16 +508,22 @@ def shop_variants(name: str | None) -> list[set[str]]:
 
 def matches(local: set[str], shop: set[str] | list[set[str]], allowed: set[str]) -> bool:
     """Folder words all in the shop title; the shop title adds only label or
-    filler words. A one-word folder name without number must match exactly."""
-    core = local - STOP_WORDS
-    if not core:
+    filler words. The folder may add words of the label ('Blacked Baddies 007'
+    for 'Baddies Vol. 7' by Blacked.com), but the rest must still name the
+    film. A one-word folder name without number must match exactly."""
+    if not local - STOP_WORDS:
         return False
     variants = shop if isinstance(shop, list) else [shop]
-    generic = len(core) == 1 and not any(t.isdigit() for t in core)
     for words in variants:
-        if not local <= words:
+        missing = local - words
+        if missing - allowed:
             continue
-        extra = words - local
+        own = local - missing
+        core = own - STOP_WORDS - (allowed if missing else set())
+        if not core:
+            continue
+        generic = len(core) == 1 and not any(t.isdigit() for t in core)
+        extra = words - own
         if generic and extra - STOP_WORDS:
             continue
         if extra <= allowed | STOP_WORDS:

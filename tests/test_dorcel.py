@@ -158,9 +158,12 @@ async def test_full_cycle(hass: HomeAssistant, aioclient_mock, hass_ws_client) -
     assert detail["links"]["dorcelvision"] == f"{DV}/de/filme/club-libertin/swinger-club-vol-45"
     assert detail["purchases"][0]["medium"] == "VOD"
 
-    await ws.send_json({"id": 3, "type": "pornothek/search", "query": "Swinger-Club 045"})
+    await ws.send_json({"id": 3, "type": "pornothek/search", "query": "Swinger-Club 045 (2023)"})
     hits = (await ws.receive_json())["result"]["hits"]
     assert [h["key"] for h in hits] == ["dc-65644", "dc-66218"]
+    # The year is not part of the words sent to the shop.
+    searched = [str(c[1]) for c in aioclient_mock.mock_calls if "contentsAjax" in str(c[1])]
+    assert searched and "2023" not in searched[-1] and "Swinger-Club%2045" in searched[-1]
     assert hits[0]["status"] == ["gekauft"] and hits[0]["can_cover"]
     assert hits[1]["image"] == f"{DV}/images/coverxs1200/1300200-swinger-club-vol-46.jpg"
 

@@ -86,7 +86,9 @@ class Hub:
         return len(films)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
-        """Search all shops at once; a shop that fails is left out."""
+        """Search all shops at once; a shop that fails is left out.
+        Years are left out of the words: shops rarely carry them in titles."""
+        query = " ".join(re.sub(r"\(?\b(?:19|20)\d{2}\b\)?", " ", query).split()) or query
         clients = {c.client.site: c.client for c in self.coordinators.values()}
         results = await asyncio.gather(
             *(c.search(query) for c in clients.values()), return_exceptions=True

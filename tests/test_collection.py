@@ -46,6 +46,19 @@ def test_matching_rules():
     assert not col.matches(col.tokens("Video"), shop, allowed)
 
 
+def test_matching_label_in_folder_and_numbers():
+    blacked = col.tokens("Blacked.com")
+    # The folder may carry the label the shop keeps apart ...
+    assert col.matches(col.tokens("Blacked Baddies 007"), col.tokens("Baddies Vol. 7"), blacked)
+    assert col.matches(col.tokens("Blacked Black & White 012"), col.tokens("Black and white vol.12"), blacked)
+    # ... but the label alone, or another film of the label, is no match.
+    assert not col.matches(col.tokens("Blacked"), col.tokens("Baddies Vol. 7"), blacked)
+    assert not col.matches(col.tokens("Blacked Baddies 008"), col.tokens("Baddies Vol. 7"), blacked)
+    assert not col.matches(col.tokens("Tushy Baddies 007"), col.tokens("Baddies Vol. 7"), blacked)
+    # A number written onto a word.
+    assert col.tokens("41jährige Ehefrau") == col.tokens("41 jährige Ehefrau")
+
+
 def test_scan_and_rating(tmp_path):
     root = tmp_path / "Genres"
     _film(root, f"{CCC}/Bestsellers 236", "Bestsellers 236.avi", _probe("mpeg4", 1300),
