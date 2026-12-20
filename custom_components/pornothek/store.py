@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS titles (
     image_files INTEGER,      -- number of images stored locally, NULL = not yet
     details_at TEXT,          -- when the product page was read
     details_site TEXT,
-    first_seen TEXT
+    first_seen TEXT,
+    aliases TEXT              -- JSON list of the title in other languages
 );
 CREATE TABLE IF NOT EXISTS wishlist (
     site TEXT, account TEXT, shop TEXT, title_key TEXT,
@@ -105,6 +106,10 @@ class Store:
         differ between the sites. Rows are re-keyed; titles get rebuilt from
         the next scan and their product pages and covers are fetched again.
         """
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(titles)")}
+        if "aliases" not in cols:
+            with self._db:
+                self._db.execute("ALTER TABLE titles ADD COLUMN aliases TEXT")
         row = self._db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
         version = int(row[0]) if row else 1
         if version >= 2:
@@ -236,6 +241,8 @@ class Store:
             vals["details_site"] = site
             if details.get("images"):
                 vals["images"] = json.dumps(details["images"])
+            if details.get("aliases"):
+                vals["aliases"] = json.dumps(details["aliases"], ensure_ascii=False)
             sets = ", ".join(f"{k}=?" for k in vals)
             self._db.execute(f"UPDATE titles SET {sets} WHERE key=?", (*vals.values(), key))
 
@@ -417,7 +424,9 @@ class Store:
                 status.add(STATUS_WISH)
             if c:
                 status.add(STATUS_CART)
-            open_buys = [x for x in b if not x["shipped"] or (x["shipped_on"] or "9999") >= limit]
+            # Streams and downloads are there at once: never on their way.
+            open_buys = [x for x in b if x["medium"] != "VOD" and (
+                not x["shipped"] or (x["shipped_on"] or "9999") >= limit)]
             if open_buys:
                 status.add(STATUS_ORDERED)
             if any(x not in open_buys for x in b):
@@ -429,10 +438,16 @@ class Store:
             def pick(f: str, t=t, keys=keys) -> Any:
                 return t.get(f) or next(
                     (titles[k][f] for k in keys if titles.get(k, {}).get(f)), None)
+            aliases: list[str] = []
+            for k in keys:
+                for a in json.loads(titles.get(k, {}).get("aliases") or "[]"):
+                    if a not in aliases:
+                        aliases.append(a)
             entry = {
                 "id": lead,
                 "keys": keys,
                 "name": pick("name") or lead,
+                "aliases": aliases,
                 "label": pick("label"),
                 "medium": pick("medium"),
                 "actors": pick("actors"),
@@ -495,12 +510,15 @@ class Store:
         shop = []
         by_token: dict[str, list[int]] = {}
         for i, e in enumerate(index):
-            variants = collection.shop_variants(e["name"])
-            toks = variants[0]
+            # Titles in other languages count like the shop's own title.
+            variants = []
+            for name in [e["name"], *e.get("aliases", ())]:
+                more = collection.shop_variants(name)
+                variants += more
+                for t in more[0]:
+                    by_token.setdefault(t, []).append(i)
             label = collection.tokens(e["label"]) | collection.tokens(norm_label(e["label"]))
             shop.append((variants, label))
-            for t in toks:
-                by_token.setdefault(t, []).append(i)
         rank = {q: n for n, q in enumerate(
             [collection.BROKEN, collection.WEAK, collection.UNKNOWN, collection.GOOD])}
         own: dict[str, dict[str, Any]] = {}  # cards of films without shop title
@@ -514,7 +532,7 @@ class Store:
                 keys = []
             if keys:
                 rarest = min(keys, key=lambda t: len(by_token.get(t, ())))
-                hits = [i for i in by_token.get(rarest, ())
+                hits = [i for i in dict.fromkeys(by_token.get(rarest, ()))
                         if collection.matches(toks, shop[i][0], shop[i][1])]
             targets = [index[i] for i in hits]
             new_entries = False
@@ -523,7 +541,7 @@ class Store:
                 targets = [own[group]]
             elif not targets:
                 entry = {
-                    "id": film["id"], "keys": [film["id"]], "name": film["title"],
+                    "id": film["id"], "keys": [film["id"]], "name": film["title"], "aliases": [],
                     "label": film["sub"] or None, "medium": None, "actors": None,
                     "director": None, "status": [], "sites": [], "wish_shops": [],
                     "wish_rows": [], "cart_shops": [], "buy_shops": [], "available": False,
@@ -585,6 +603,7 @@ class Store:
             if not out.get(f):
                 out[f] = next((t[f] for t in ts.values() if t.get(f)), None)
         out.pop("images", None)
+        out["aliases"] = [a for t in ts.values() for a in json.loads(t.get("aliases") or "[]")]
         out["keys"] = [k for k in keys if k in ts]
         out["titles"] = {k: {"pid": t["pid"], "catalog": t["catalog"]} for k, t in ts.items()}
         out["wishlist"] = wish

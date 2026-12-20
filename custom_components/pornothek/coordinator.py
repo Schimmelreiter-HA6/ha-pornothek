@@ -16,7 +16,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from . import collection, parsers
 from .client import AuthError, SiteClient, SiteError
+from .dorcel import DorcelClient
 from .const import (
+    CATALOG_DC,
     CATALOG_OE,
     CATALOG_VOD,
     CONF_SCAN_HOURS,
@@ -129,6 +131,11 @@ class Hub:
             details = await client.product(pid)
             urls = details.get("images") or []
             covers = [("Covers", urls[0])] if urls else []
+        elif catalog == CATALOG_DC:
+            # A stream has a front cover only.
+            details = await client.product(pid)
+            urls = details.get("images") or []
+            covers = [("Cover 1 - Front", urls[0])] if urls else []
         else:
             img = client.img_base
             covers = [("Cover 1 - Front", f"{img}/600/{pid}.jpg"),
@@ -350,7 +357,9 @@ def _write(path, data: bytes) -> None:
 class PtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Reads wishlist and orders of one account."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, hub: Hub, client: SiteClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, hub: Hub, client: SiteClient | DorcelClient
+    ) -> None:
         hours = entry.options.get(CONF_SCAN_HOURS, DEFAULT_SCAN_HOURS)
         super().__init__(
             hass,

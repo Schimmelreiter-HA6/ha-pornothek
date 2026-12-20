@@ -18,8 +18,18 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 from homeassistant.helpers.typing import ConfigType
 
 from .client import SiteClient
-from .const import CARD_URL, CONF_SITE, DATA_DIR, DOMAIN, LOCAL_SCAN_HOURS, VERSION
+from .const import (
+    CARD_URL,
+    CONF_COOKIES,
+    CONF_SITE,
+    DATA_DIR,
+    DOMAIN,
+    LOCAL_SCAN_HOURS,
+    SITE_DORCEL,
+    VERSION,
+)
 from .coordinator import Hub, PtCoordinator
+from .dorcel import DorcelClient
 from .store import Store
 from .views import CoverView, LocalCoverView, async_register_websocket
 
@@ -82,9 +92,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_create_clientsession(
         hass, cookie_jar=aiohttp.CookieJar(), auto_cleanup=True
     )
-    client = SiteClient(
-        session, entry.data[CONF_SITE], entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD]
-    )
+    if entry.data[CONF_SITE] == SITE_DORCEL:
+        client = DorcelClient(session, entry.data[CONF_COOKIES])
+    else:
+        client = SiteClient(
+            session, entry.data[CONF_SITE], entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD]
+        )
     coordinator = PtCoordinator(hass, entry, hub, client)
     hub.coordinators[entry.entry_id] = coordinator
     entry.runtime_data = coordinator

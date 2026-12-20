@@ -156,7 +156,8 @@ def _match(item: dict[str, Any], msg: dict[str, Any]) -> bool:
     if search:
         hay = " ".join(
             str(item.get(k) or "") for k in ("name", "label", "actors", "director", "medium")
-        ).casefold() + " " + " ".join(f["folder"] + " " + f["sub"] for f in item.get("local", ())).casefold()
+        ).casefold() + " " + " ".join(item.get("aliases", ())).casefold() + " " + " ".join(
+            f["folder"] + " " + f["sub"] for f in item.get("local", ())).casefold()
         if not all(word in hay for word in search.split()):
             return False
     return True
@@ -325,7 +326,7 @@ async def ws_title(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         if url and row.get("shop") and row["shop"] not in links:
             links[row["shop"]] = url
     for t in detail["titles"].values():
-        if t["pid"] is None:
+        if t["pid"] is None or t["catalog"] == "dc":  # Dorcel: only the lists know the address
             continue
         for cfg in SITES.values():
             if cfg["catalog"] != t["catalog"]:

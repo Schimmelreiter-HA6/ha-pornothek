@@ -4,21 +4,24 @@ from __future__ import annotations
 
 DOMAIN = "pornothek"
 NAME = "Pornothek"
-VERSION = "0.6.3"
+VERSION = "0.7.0"
 
 CONF_SITE = "site"
 CONF_SCAN_HOURS = "scan_hours"
 CONF_TRANSIT_DAYS = "transit_days"
+CONF_COOKIES = "cookies"
 
 SITE_XJUGGLER = "xjuggler"
 SITE_JEEDOO = "jeedoo"
 SITE_OPENEROTIK = "openerotik"
+SITE_DORCEL = "dorcel"
 
 CATALOG_XJ = "xj"
 # jeedoo numbers its products like xjuggler only for older titles; newer ids
 # point to different products, so jeedoo has a catalogue of its own.
 CATALOG_JD = "jd"
 CATALOG_OE = "oe"
+CATALOG_DC = "dc"  # Dorcel Vision films (streams and downloads)
 CATALOG_VOD = "vod"  # jeedoo stream/download titles (no product page)
 VOD_IMG = "https://vod.jeedoo.com"
 
@@ -45,6 +48,14 @@ SITES = {
             "openerotik.de": "https://shop.openerotik.de",
         },
         "img": None,
+    },
+    # Logs in with browser cookies, not a password (see dorcel.py).
+    SITE_DORCEL: {
+        "name": "Dorcel Vision",
+        "catalog": CATALOG_DC,
+        "shops": {"dorcelvision": "https://www.dorcelvision.com"},
+        "img": None,
+        "cookies": True,
     },
 }
 

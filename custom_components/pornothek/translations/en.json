@@ -3,11 +3,9 @@
     "step": {
       "user": {
         "title": "Add account",
-        "description": "An account on xjuggler, jeedoo or OpenErotik. Add the integration once per account; titles of all sites share one Pornothek. For OpenErotik both addresses (.com and .de) are read.",
+        "description": "An account on xjuggler, jeedoo, OpenErotik or Dorcel Vision. Add the integration once per account; titles of all sites share one Pornothek. For OpenErotik both addresses (.com and .de) are read.",
         "data": {
-          "site": "Site",
-          "username": "Username or email",
-          "password": "Password"
+          "site": "Site"
         }
       },
       "reauth_confirm": {
@@ -16,11 +14,35 @@
         "data": {
           "password": "Password"
         }
+      },
+      "account": {
+        "title": "Sign in",
+        "description": "Login of your account on {site}.",
+        "data": {
+          "username": "Username or email",
+          "password": "Password"
+        }
+      },
+      "cookies": {
+        "title": "Dorcel Vision cookies",
+        "description": "Dorcel Vision's login page is protected by Cloudflare, so the integration uses the cookies of a browser in which you are logged in. Export the cookies of www.account-dorcel.com (and, if you like, of www.dorcelvision.com) with a cookie extension as JSON and paste them here. Only the 'stay logged in' cookie is needed; it lasts about a year.",
+        "data": {
+          "cookie_export": "Cookie export (JSON)"
+        }
+      },
+      "reauth_cookies": {
+        "title": "Renew cookies",
+        "description": "Dorcel Vision no longer accepts the cookies of {account}. Log in in the browser again and paste a new export of the www.account-dorcel.com cookies.",
+        "data": {
+          "cookie_export": "Cookie export (JSON)"
+        }
       }
     },
     "error": {
       "invalid_auth": "Login refused – wrong username or password.",
-      "cannot_connect": "Site not reachable."
+      "cannot_connect": "Site not reachable.",
+      "no_login_cookie": "The export holds no 'rm' cookie of www.account-dorcel.com. Export the cookies of that address while you are logged in.",
+      "invalid_cookies": "Dorcel Vision did not accept these cookies – log in in the browser again and export anew."
     },
     "abort": {
       "already_configured": "This account is already set up.",
@@ -43,7 +65,8 @@
       "options": {
         "xjuggler": "xjuggler.de",
         "jeedoo": "jeedoo.com",
-        "openerotik": "OpenErotik (shop.openerotik.com + .de)"
+        "openerotik": "OpenErotik (shop.openerotik.com + .de)",
+        "dorcel": "Dorcel Vision (dorcelvision.com)"
       }
     }
   },

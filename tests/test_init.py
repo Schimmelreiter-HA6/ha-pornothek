@@ -142,9 +142,11 @@ async def test_config_flow(hass: HomeAssistant, aioclient_mock) -> None:
     mock_xj(aioclient_mock)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"site": "xjuggler"})
+    assert result["step_id"] == "account"
     with patch("custom_components.pornothek.async_setup_entry", return_value=True):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"site": "xjuggler", "username": "Tester", "password": "pw"}
+            result["flow_id"], {"username": "Tester", "password": "pw"}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "xjuggler:tester"
@@ -158,8 +160,9 @@ async def test_config_flow_bad_login(hass: HomeAssistant, aioclient_mock) -> Non
     aioclient_mock.get(f"{XJ}/mein-konto/bestellungen/bestellungen-anzeigen/?orderFilter=all",
                        text=fx("xj_logged_out.html"))
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"site": "xjuggler"})
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"site": "xjuggler", "username": "x", "password": "y"}
+        result["flow_id"], {"username": "x", "password": "y"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
 

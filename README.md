@@ -3,8 +3,9 @@
 Wunschlisten, Warenkörbe, Bestellungen und gekaufte Titel aus Erotik-Filmshops in Home Assistant –
 mit eigener Dashboard-Karte, die zu jedem Titel die Cover zeigt.
 
-Unterstützt: **xjuggler.de**, **jeedoo.com** und **OpenErotik** (shop.openerotik.com und shop.openerotik.de
-mit einem Konto; beide Adressen haben eigene Wunschlisten und Warenkörbe, die Bestellungen sind gemeinsam).
+Unterstützt: **xjuggler.de**, **jeedoo.com**, **OpenErotik** (shop.openerotik.com und shop.openerotik.de
+mit einem Konto; beide Adressen haben eigene Wunschlisten und Warenkörbe, die Bestellungen sind gemeinsam)
+und **Dorcel Vision** (gekaufte Streams/Downloads und Favoriten, siehe unten).
 
 Jeder Shop hat seinen eigenen Katalog (xjuggler und jeedoo vergeben dieselben Nummern teils an
 verschiedene Artikel). Titel verschiedener Shops werden zu **einer** Karte zusammengelegt, wenn Titel und Label
@@ -36,7 +37,8 @@ Anfragen. Beim ersten Mal dauert das bei 1.500 Titeln eine Weile; die Karte zeig
 
 1. Ordner `custom_components/pornothek` nach `/config/custom_components/` kopieren und Home Assistant neu starten.
 2. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Pornothek*.
-   Seite wählen, Benutzername (bei OpenErotik die E-Mail-Adresse) und Passwort eingeben. Für jedes Konto einmal hinzufügen.
+   Seite wählen, dann Benutzername (bei OpenErotik die E-Mail-Adresse) und Passwort eingeben, bei Dorcel Vision
+   den Cookie-Export (siehe unten). Für jedes Konto einmal hinzufügen.
 3. Karte ins Dashboard:
 
    ```yaml
@@ -46,6 +48,24 @@ Anfragen. Beim ersten Mal dauert das bei 1.500 Titeln eine Weile; die Karte zeig
    Die Integration liefert die Karte selbst aus; eine Ressource muss nicht eingetragen werden.
    Optionen: `status: wunschliste|bestellt|gekauft` (Vorauswahl), `sort: date|name|price_asc|price_desc|cheaper`,
    `status: warenkorb` und `status: doppelt` sind ebenfalls möglich; `page_size` (Karten je Nachladen, Standard 40), `image_height` (Bildhöhe in px, Standard 360).
+
+### Dorcel Vision
+
+Die Anmeldeseite von Dorcel Vision liegt hinter Cloudflare. Statt Benutzername und Passwort nimmt die
+Integration deshalb die Cookies eines Browsers, in dem man angemeldet ist: Cookies von
+`www.account-dorcel.com` mit einer Cookie-Erweiterung als JSON exportieren und beim Einrichten einfügen.
+Gebraucht wird nur das Cookie `rm` („angemeldet bleiben“, gilt etwa ein Jahr); damit holt sich die
+Integration über die zentrale Anmeldung von Dorcel selbst eine neue Sitzung. Läuft es ab, fragt Home
+Assistant nach einem neuen Export.
+
+- **Gekauft** sind alle Filme der Download-Liste. Dorcel nennt dort weder Kaufdatum noch Preis.
+- **Wunschliste** sind die Favoriten; „Auf die Wunschliste“ und „Entfernen“ schalten den Favoriten um.
+- Zu jedem Film werden auch der englische und der französische Titel gemerkt (aus den Adressen der
+  Sprachfassungen), damit lokale Ordner unter dem Originaltitel gefunden werden – etwa „Club Libertin 045“
+  für „Swinger-Club Vol.45“.
+- Dorcel sperrt eine Adresse für eine Weile, die zu schnell hintereinander fragt. Die Integration wartet
+  deshalb 4 Sekunden zwischen zwei Abrufen; die erste Runde mit Produktseiten und Covern dauert bei
+  100 Filmen gut eine Viertelstunde.
 
 **Optionen der Integration:** Abruf alle … Stunden (Standard 6) und wie viele Tage nach dem Versand ein
 Artikel noch als „bestellt“ zählt (Standard 14), danach als „gekauft“.

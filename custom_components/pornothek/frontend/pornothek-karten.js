@@ -1,7 +1,7 @@
 /* pornothek-karten – cover cards for wishlists, orders and bought titles. */
-const VERSION = "0.6.3";
-const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de" };
-const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik" };
+const VERSION = "0.7.0";
+const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de", dorcelvision: "Dorcel Vision" };
+const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik", dorcel: "Dorcel Vision" };
 const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt", lokal: "Lokal" };
 const KINDS = { film: "Filme", clip: "Clips", bilder: "Bilder", magazin: "Magazine" };
 const KIND_ONE = { film: "Film", clip: "Clips", bilder: "Bilder", magazin: "Magazin" };
@@ -485,7 +485,7 @@ class PornothekKarten extends HTMLElement {
     const info = box.querySelector(".info");
     const list = box.querySelector(".hits");
     const run = async () => {
-      info.textContent = "Suche in xjuggler, jeedoo und OpenErotik …";
+      info.textContent = "Suche in den Shops …";
       list.innerHTML = "";
       let res;
       try {
@@ -589,7 +589,7 @@ class PornothekKarten extends HTMLElement {
     }
     const ov = this.shadowRoot.getElementById("overlay");
     const facts = [
-      ["Label", d.label], ["Format", d.medium], ["Darsteller", d.actors], ["Regie", d.director],
+      ["Label", d.label], ["Auch als", (d.aliases || []).join(" · ")], ["Format", d.medium], ["Darsteller", d.actors], ["Regie", d.director],
       ["Laufzeit", d.runtime], ["Erschienen", d.release && /^\d{4}-\d{2}-\d{2}$/.test(d.release) ? day(d.release) : d.release],
       ["Genre", d.genre], ["Sprache", d.language], ["Land", d.country], ["EAN", d.ean],
     ].filter(([, v]) => v);
@@ -602,7 +602,7 @@ class PornothekKarten extends HTMLElement {
           ? `<button class="rm" data-shop="${esc(w.shop)}" data-key="${esc(w.title_key)}">Von dieser Wunschliste entfernen</button>`
           : w.shop === "openerotik.de" ? `<a href="${OE_DE_WISHLIST}" target="_blank" rel="noopener">Auf OpenErotik.de entfernen</a>` : ""}</div></div>`).join("");
     const cart = d.cart.map((c) => `<div class="row"><b>${esc(SHOP_NAMES[c.shop] || c.shop)}</b> · ${c.qty > 1 ? c.qty + " × " : ""}${eur(c.price)}</div>`).join("");
-    const buys = d.purchases.map((p) => `<div class="row"><b>${esc(SHOP_NAMES[p.shop] || SITE_NAMES[p.site] || p.site)}</b> · Bestellung ${esc(p.order_no)} vom ${day(p.order_date)}
+    const buys = d.purchases.map((p) => p.medium === "VOD" ? `<div class="row"><b>${esc(SHOP_NAMES[p.shop] || SITE_NAMES[p.site] || p.site)}</b> · gekauft, ${esc(p.status || "zum Herunterladen")}</div>` : `<div class="row"><b>${esc(SHOP_NAMES[p.shop] || SITE_NAMES[p.site] || p.site)}</b> · Bestellung ${esc(p.order_no)} vom ${day(p.order_date)}
         ${p.invoice_url ? ` · <a href="${esc(p.invoice_url)}" target="_blank" rel="noopener">Rechnung</a>` : ""}<br>
         ${p.qty > 1 ? p.qty + " × " : ""}${eur(p.price)}${p.condition ? " · " + esc(p.condition) : ""}${p.seller ? " · " + esc(p.seller) : ""}<br>
         ${p.cancelled ? "Storniert" : p.shipped ? `Versendet${p.shipped_on ? " am " + day(p.shipped_on) : ""}${p.carrier ? " · " + esc(p.carrier) : ""}` : esc(p.status || "Offen")}

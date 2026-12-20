@@ -3,11 +3,9 @@
     "step": {
       "user": {
         "title": "Konto hinzufügen",
-        "description": "Ein Konto bei xjuggler, jeedoo oder OpenErotik. Für jedes Konto die Integration einmal hinzufügen; Titel aller Seiten landen in derselben Pornothek. Bei OpenErotik werden beide Adressen (.com und .de) gelesen.",
+        "description": "Ein Konto bei xjuggler, jeedoo, OpenErotik oder Dorcel Vision. Für jedes Konto die Integration einmal hinzufügen; Titel aller Seiten landen in derselben Pornothek. Bei OpenErotik werden beide Adressen (.com und .de) gelesen.",
         "data": {
-          "site": "Seite",
-          "username": "Benutzername oder E-Mail",
-          "password": "Passwort"
+          "site": "Seite"
         }
       },
       "reauth_confirm": {
@@ -16,11 +14,35 @@
         "data": {
           "password": "Passwort"
         }
+      },
+      "account": {
+        "title": "Anmelden",
+        "description": "Zugangsdaten deines Kontos bei {site}.",
+        "data": {
+          "username": "Benutzername oder E-Mail",
+          "password": "Passwort"
+        }
+      },
+      "cookies": {
+        "title": "Cookies von Dorcel Vision",
+        "description": "Die Anmeldeseite von Dorcel Vision ist durch Cloudflare geschützt. Deshalb nutzt die Integration die Cookies eines Browsers, in dem du angemeldet bist. Exportiere die Cookies von www.account-dorcel.com (gern auch die von www.dorcelvision.com) mit einer Cookie-Erweiterung als JSON und füge sie hier ein. Gebraucht wird nur das Cookie für „Angemeldet bleiben“; es gilt etwa ein Jahr.",
+        "data": {
+          "cookie_export": "Cookie-Export (JSON)"
+        }
+      },
+      "reauth_cookies": {
+        "title": "Cookies erneuern",
+        "description": "Dorcel Vision nimmt die Cookies von {account} nicht mehr an. Melde dich im Browser neu an und füge einen neuen Export der Cookies von www.account-dorcel.com ein.",
+        "data": {
+          "cookie_export": "Cookie-Export (JSON)"
+        }
       }
     },
     "error": {
       "invalid_auth": "Anmeldung abgelehnt – Benutzername oder Passwort stimmen nicht.",
-      "cannot_connect": "Seite nicht erreichbar."
+      "cannot_connect": "Seite nicht erreichbar.",
+      "no_login_cookie": "Im Export fehlt das Cookie „rm“ von www.account-dorcel.com. Exportiere die Cookies dieser Adresse, während du angemeldet bist.",
+      "invalid_cookies": "Dorcel Vision hat diese Cookies nicht angenommen – im Browser neu anmelden und neu exportieren."
     },
     "abort": {
       "already_configured": "Dieses Konto ist schon eingerichtet.",
@@ -43,7 +65,8 @@
       "options": {
         "xjuggler": "xjuggler.de",
         "jeedoo": "jeedoo.com",
-        "openerotik": "OpenErotik (shop.openerotik.com + .de)"
+        "openerotik": "OpenErotik (shop.openerotik.com + .de)",
+        "dorcel": "Dorcel Vision (dorcelvision.com)"
       }
     }
   },
