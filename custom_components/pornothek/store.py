@@ -152,6 +152,24 @@ class Store:
             self.local_by_id = {f["id"]: f for f in films}
             self._rated = None
 
+    def update_local(self, films: list[dict[str, Any]]) -> int:
+        """Replace single entries that are already known. Returns how many changed."""
+        films = json.loads(json.dumps(films))  # as they come back from the database
+        with self._lock:
+            new = {f["id"]: f for f in films
+                   if f["id"] in self.local_by_id and self.local_by_id[f["id"]] != f}
+            if not new:
+                return 0
+            with self._db:
+                self._db.executemany(
+                    "UPDATE local_films SET data=? WHERE id=?",
+                    [(json.dumps(f, ensure_ascii=False), fid) for fid, f in new.items()],
+                )
+            self.local = [new.get(f["id"], f) for f in self.local]
+            self.local_by_id = {f["id"]: f for f in self.local}
+            self._rated = None
+            return len(new)
+
     def set_override(self, fid: str, value: str | None) -> bool:
         film = self.local_by_id.get(fid)
         if film is None:

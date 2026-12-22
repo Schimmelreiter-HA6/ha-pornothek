@@ -79,6 +79,7 @@ async def _hub(hass: HomeAssistant) -> Hub:
                 # not hold up the end of Home Assistant's start.
                 hass.async_create_background_task(hub.scan_collection(), f"{DOMAIN}_scan")
 
+            hass.async_create_background_task(hub.mediawizz.async_start(), f"{DOMAIN}_mediawizz")
             # The collection is read a while after start and then once a day.
             hub.unsubs = [
                 async_call_later(hass, timedelta(minutes=3), _scan),

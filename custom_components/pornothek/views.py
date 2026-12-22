@@ -24,6 +24,7 @@ from .const import (
     STATUSES,
     shop_base,
 )
+from .mediawizz import MediaWizzError
 from .store import valid_key
 
 SIGN_FOR = timedelta(hours=24)
@@ -182,6 +183,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_fetch_covers)
     websocket_api.async_register_command(hass, ws_cover_preview)
     websocket_api.async_register_command(hass, ws_add_wish)
+    websocket_api.async_register_command(hass, ws_check_film)
 
 
 @websocket_api.websocket_command(
@@ -459,3 +461,23 @@ async def ws_add_wish(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
         connection.send_error(msg["id"], "failed", "Der Shop hat das Merken nicht bestätigt")
         return
     connection.send_result(msg["id"], {"added": True})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/check_film", vol.Required("film"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_check_film(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Have MediaWizz check the videos of a local film next."""
+    hub = hass.data.get(DOMAIN)
+    film = hub.store.local_by_id.get(msg["film"]) if hub else None
+    if film is None or not film.get("videos"):
+        connection.send_error(msg["id"], "not_found", "Film nicht gefunden")
+        return
+    try:
+        files = await hub.mediawizz.check(film["path"])
+    except MediaWizzError as err:
+        connection.send_error(msg["id"], "failed", str(err))
+        return
+    connection.send_result(msg["id"], {"files": files})

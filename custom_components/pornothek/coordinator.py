@@ -39,6 +39,7 @@ from .const import (
     SITES,
     VOD_IMG,
 )
+from .mediawizz import MediaWizz
 from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class Hub:
         self._scan: asyncio.Task | None = None
         self.transit_days = DEFAULT_TRANSIT_DAYS
         self.local_root = Path(LOCAL_ROOT)
+        self.mediawizz = MediaWizz(hass, self)
 
     async def scan_collection(self) -> int | None:
         """Read the film collection; None when the share is not mounted."""
@@ -84,6 +86,38 @@ class Hub:
         await self.rebuild()
         _LOGGER.info("Collection read: %s films", len(films))
         return len(films)
+
+    async def reread_folders(self, folders: set[str]) -> int:
+        """Read the entries again that these folders (relative paths) belong to."""
+        if self._scan and not self._scan.done():
+            await asyncio.shield(self._scan)
+        changed = await self.run(self._reread, folders)
+        if changed:
+            await self.rebuild()
+        return changed
+
+    def _reread(self, folders: set[str]) -> int:
+        """Only entries that are known; a new film comes in with the daily scan."""
+        by_path: dict[str, dict[str, Any]] = {}
+        for f in self.store.local:
+            if f.get("dir", f["path"]) == f["path"]:
+                by_path[f["path"].casefold()] = f
+        wanted: dict[str, str] = {}
+        for folder in folders:
+            parts = folder.split("/")
+            if ".." in parts:
+                continue
+            for n in range(len(parts), 0, -1):
+                film = by_path.get("/".join(parts[:n]).casefold())
+                # A folder above counts only when it is a film in several parts.
+                if film and (n == len(parts) or any("/" in v["file"] for v in film.get("videos", []))):
+                    wanted[film["id"]] = film["path"]
+                    break
+        fresh = []
+        for fid, path in wanted.items():
+            fresh += [e for e in collection.scan(self.local_root, LOCAL_EXCLUDE, self.local_root / path)
+                      if e["id"] == fid]
+        return self.store.update_local(fresh)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
         """Search all shops at once; a shop that fails is left out.
@@ -323,6 +357,7 @@ class Hub:
         return done  # 0 while the image server is down: stop, retry next cycle
 
     async def async_stop(self) -> None:
+        self.mediawizz.async_stop()
         for task in (self._task, self._scan):
             if task:
                 task.cancel()

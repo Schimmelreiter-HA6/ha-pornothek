@@ -322,17 +322,18 @@ def _video(entry: os.DirEntry, has_sidecar: bool,
     return out
 
 
-def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
+def scan(root: Path, exclude: Iterable[str] = (), start: Path | None = None) -> list[dict[str, Any]]:
     """Walk the collection; blocking, run in an executor.
 
     Films and clips: one entry per folder holding videos. Pictures: one entry
     per folder holding images. Magazines: one entry per folder of page scans
-    and one per PDF/comic file.
+    and one per PDF/comic file. With `start` only that folder and what is
+    below it is read.
     """
     skip_top = {e.casefold() for e in exclude}
     out: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
-    stack = [root]
+    stack = [start or root]
     while stack:
         folder = stack.pop()
         try:

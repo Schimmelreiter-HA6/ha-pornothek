@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pornothek"
 NAME = "Pornothek"
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 
 CONF_SITE = "site"
 CONF_SCAN_HOURS = "scan_hours"
@@ -104,4 +104,5 @@ STATUSES = [STATUS_WISH, STATUS_CART, STATUS_ORDERED, STATUS_BOUGHT, STATUS_LOCA
 LOCAL_ROOT = "/media/Pornos/Genres"
 LOCAL_EXCLUDE = ["Zoophilia"]  # never read
 LOCAL_SCAN_HOURS = 24  # a full read takes a quarter of an hour over the share
+MEDIAWIZZ_TOPIC = "mediawizz"  # first part of the topics, as set in MediaWizz
 LOCAL_COVER_URL = "/api/pornothek/local"

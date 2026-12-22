@@ -471,7 +471,8 @@ class PornothekKarten extends HTMLElement {
       ${vids}
       <div class="qbtn"><button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}">In den Shops suchen</button>${
         admin && !f.single_file && ["film", "magazin"].includes(f.kind || "film")
-          ? `<button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}" data-cover="1">Cover aus Shop holen</button>` : ""}</div>
+          ? `<button class="copy srch" data-film="${esc(f.id)}" data-q="${esc(f.title || f.folder)}" data-cover="1">Cover aus Shop holen</button>` : ""}${
+        admin && all.length ? `<button class="copy chk" data-film="${esc(f.id)}" title="MediaWizz spielt den Film als Nächstes vollständig durch und sucht Fehler">Fehlerprüfung</button>` : ""}</div>
       <div class="search" data-film="${esc(f.id)}"></div>
       ${admin && f.quality ? `<div class="qbtn">${f.override !== "gut" ? btn("gut", "Fassung genügt") : ""}${f.override !== "schwach" ? btn("schwach", "Bessere Fassung gesucht") : ""}${f.override ? btn("auto", "Automatisch bewerten") : ""}</div>` : ""}</div>`;
   }
@@ -663,7 +664,7 @@ class PornothekKarten extends HTMLElement {
         this._searchPanel(box, film, btn.dataset.q, !!btn.dataset.cover, () => { close(); this._open(id); this._reload(true); });
       })
     );
-    ov.querySelectorAll(".win .copy:not(.srch)").forEach((btn) =>
+    ov.querySelectorAll(".win .copy:not(.srch):not(.chk)").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const text = btn.dataset.path;
         try {
@@ -678,6 +679,20 @@ class PornothekKarten extends HTMLElement {
         }
         btn.textContent = "Kopiert";
         setTimeout(() => (btn.textContent = "Pfad kopieren"), 1500);
+      })
+    );
+    ov.querySelectorAll(".win .chk").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Wird angemeldet …";
+        try {
+          const r = await this._hass.connection.sendMessagePromise({ type: "pornothek/check_film", film: btn.dataset.film });
+          btn.textContent = r.files === 1 ? "Wird als Nächstes geprüft" : `${r.files} Dateien werden als Nächstes geprüft`;
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Fehlerprüfung";
+          window.alert(`Die Prüfung ließ sich nicht anmelden: ${err.message || err.code || err}`);
+        }
       })
     );
     ov.querySelectorAll(".win .qset").forEach((btn) =>
