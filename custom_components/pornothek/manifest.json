@@ -9,10 +9,10 @@
     "http",
     "websocket_api"
   ],
-  "documentation": "https://github.com/Schimmelreiter/ha-pornothek",
+  "documentation": "https://github.com/Schimmelreiter-HA6/ha-pornothek",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/Schimmelreiter/ha-pornothek/issues",
+  "issue_tracker": "https://github.com/Schimmelreiter-HA6/ha-pornothek/issues",
   "requirements": [
     "beautifulsoup4>=4.12",
     "pypdfium2>=4.30"
