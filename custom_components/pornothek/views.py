@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -96,8 +98,30 @@ def _page_image(path: Path, fid: str, page: int) -> bytes | None:
         return None
     if data:
         PAGE_CACHE.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(data)
+        # Whole or not at all: a second request may read while this one writes.
+        tmp = cached.with_suffix(f".{threading.get_ident()}.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(cached)
+        _forget_old_pages()
     return data
+
+
+_pages_cleaned = 0.0
+
+
+def _forget_old_pages() -> None:
+    """Once a day: pages nobody has asked for in a month."""
+    global _pages_cleaned
+    now = time.time()
+    if now - _pages_cleaned < 86400:
+        return
+    _pages_cleaned = now
+    for file in PAGE_CACHE.iterdir():
+        try:
+            if now - file.stat().st_atime > 30 * 86400 and now - file.stat().st_mtime > 30 * 86400:
+                file.unlink()
+        except OSError:
+            continue
 
 
 def _sign(hass: HomeAssistant, connection, key: str, count: int, base: str = COVER_URL) -> list[str]:

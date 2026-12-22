@@ -89,6 +89,7 @@ class Store:
         self._db.executescript(SCHEMA)
         self._migrate()
         self._lock = threading.RLock()
+        self._index_lock = threading.Lock()
         self.index: list[dict[str, Any]] = []
         self._by_key: dict[str, dict[str, Any]] = {}
         self.version = 0
@@ -396,7 +397,12 @@ class Store:
 
     # ----------------------------------------------------------------- index
     def rebuild_index(self, transit_days: int) -> None:
-        """One summary per card: titles on a wishlist, in a cart or ordered."""
+        """One summary per card: titles on a wishlist, in a cart or ordered.
+        Several accounts finish reading at the same time; one rebuild after the other."""
+        with self._index_lock:
+            self._rebuild_index(transit_days)
+
+    def _rebuild_index(self, transit_days: int) -> None:
         limit = (date.today() - timedelta(days=transit_days)).isoformat()
         with self._lock:
             titles = {r["key"]: dict(r) for r in self._db.execute("SELECT * FROM titles")}
@@ -515,16 +521,21 @@ class Store:
     def _attach_local(self, index: list[dict[str, Any]], by_key: dict[str, dict[str, Any]]) -> None:
         """Hang the films of the collection onto matching shop cards; films
         without a shop title get a card of their own."""
-        if self._rated is None:
-            with self._lock:
-                overrides = {r["id"]: (r["signature"], r["value"])
-                             for r in self._db.execute("SELECT * FROM local_override")}
+        # A local name: another thread may throw the ratings away at any moment.
+        with self._lock:
+            rated, films = self._rated, self.local
+            overrides = None if rated is not None else {
+                r["id"]: (r["signature"], r["value"])
+                for r in self._db.execute("SELECT * FROM local_override")}
+        if rated is None:
             rated = []
-            for film in self.local:
+            for film in films:
                 sig, value = overrides.get(film["id"], (None, None))
                 rating = collection.rate(film, value if sig == collection.signature(film) else None)
                 rated.append((film, collection.summary(film, rating), collection.tokens(film["title"])))
-            self._rated = rated
+            with self._lock:
+                if self.local is films and self._rated is None:  # unchanged meanwhile
+                    self._rated = rated
         shop = []
         by_token: dict[str, list[int]] = {}
         for i, e in enumerate(index):
@@ -542,7 +553,7 @@ class Store:
         rank = {q: n for n, q in enumerate(
             [collection.BROKEN, collection.WEAK, collection.UNKNOWN, collection.GOOD])}
         own: dict[str, dict[str, Any]] = {}  # cards of films without shop title
-        for film, summ, toks in self._rated:
+        for film, summ, toks in rated:
             rating = summ
             hits: list[int] = []
             keys = [t for t in toks if t not in collection.STOP_WORDS]

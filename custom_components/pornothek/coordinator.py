@@ -58,6 +58,8 @@ class Hub:
         self.transit_days = DEFAULT_TRANSIT_DAYS
         self.local_root = Path(LOCAL_ROOT)
         self.mediawizz = MediaWizz(hass, self)
+        self._rebuilding = asyncio.Lock()
+        self._rebuild_wanted = False
 
     async def scan_collection(self) -> int | None:
         """Read the film collection; None when the share is not mounted."""
@@ -224,10 +226,18 @@ class Hub:
         return await self.hass.async_add_executor_job(func, *args)
 
     async def rebuild(self) -> None:
-        days = [c.transit_days for c in self.coordinators.values()] or [DEFAULT_TRANSIT_DAYS]
-        self.transit_days = max(days)
-        await self.run(self.store.rebuild_index, self.transit_days)
-        self.hass.bus.async_fire(EVENT_UPDATED, {"version": self.store.version})
+        """Build the index anew. It takes seconds, so callers that arrive
+        while one is waiting share that one instead of queueing up."""
+        if self._rebuild_wanted:
+            async with self._rebuilding:
+                return
+        self._rebuild_wanted = True
+        async with self._rebuilding:
+            self._rebuild_wanted = False  # changes from here on need another round
+            days = [c.transit_days for c in self.coordinators.values()] or [DEFAULT_TRANSIT_DAYS]
+            self.transit_days = max(days)
+            await self.run(self.store.rebuild_index, self.transit_days)
+            self.hass.bus.async_fire(EVENT_UPDATED, {"version": self.store.version})
 
     async def remove_from_wishlist(self, key: str, shop: str) -> bool:
         """Remove a title from one shop's wishlist and from the store."""

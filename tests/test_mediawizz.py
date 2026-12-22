@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.pornothek import _hub, collection
 from custom_components.pornothek.const import DOMAIN
 from custom_components.pornothek.coordinator import Hub
-from custom_components.pornothek.mediawizz import GATHER, MediaWizzError
+from custom_components.pornothek.mediawizz import APART, GATHER, MediaWizzError
 from custom_components.pornothek.store import Store
 
 
@@ -104,6 +104,15 @@ async def test_check_and_results(hass: HomeAssistant, mqtt_mock, hub, hass_ws_cl
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=GATHER + 1))
         await hass.async_block_till_done()
         reread.assert_awaited_once_with({"A/B", "A/C"})
+        # While results keep coming, the index is not rebuilt every minute.
+        async_fire_mqtt_message(hass, "mediawizz/media_pc/folder", json.dumps({"root": "E:", "folder": "A/D"}))
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2 * GATHER + 5))
+        await hass.async_block_till_done()
+        reread.assert_awaited_once()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=APART + GATHER + 5))
+        await hass.async_block_till_done()
+        assert reread.await_count == 2
 
     async_fire_mqtt_message(hass, "mediawizz/media_pc/available", "offline")
     await hass.async_block_till_done()
@@ -120,3 +129,18 @@ async def test_hub_starts_the_link(hass: HomeAssistant, mqtt_mock) -> None:
     for unsub in hub.unsubs:
         unsub()
     await hub.async_stop()
+
+
+async def test_rebuilds_are_shared(hass: HomeAssistant, hub) -> None:
+    import asyncio
+
+    calls = []
+    real = hub.store.rebuild_index
+
+    def slow(days):
+        calls.append(days)
+        real(days)
+
+    with patch.object(hub.store, "rebuild_index", slow):
+        await asyncio.gather(*(hub.rebuild() for _ in range(6)))
+    assert len(calls) == 2  # the one running and one for all that came meanwhile

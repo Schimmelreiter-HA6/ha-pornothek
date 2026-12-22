@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 ANSWER_WITHIN = 15
 GATHER = 60  # seconds; results arrive folder by folder, reading them makes no sense one at a time
+# While MediaWizz works through the whole collection, results arrive for weeks.
+# Every reading rebuilds the index and reloads the open cards, so not more often than this.
+APART = 600
 
 
 class MediaWizzError(Exception):
@@ -41,6 +44,7 @@ class MediaWizz:
         self._folders: set[str] = set()
         self._timer = None
         self._unsub = None
+        self._last_read: float | None = None
 
     async def async_start(self) -> None:
         if "mqtt" not in self.hass.config.components:
@@ -81,10 +85,13 @@ class MediaWizz:
         elif isinstance(data.get("folder"), str):
             self._folders.add(data["folder"])
             if self._timer is None:
-                self._timer = async_call_later(self.hass, GATHER, self._read)
+                wait = GATHER if self._last_read is None else max(
+                    GATHER, self._last_read + APART - self.hass.loop.time())
+                self._timer = async_call_later(self.hass, wait, self._read)
 
     async def _read(self, _now) -> None:
         self._timer = None
+        self._last_read = self.hass.loop.time()
         folders, self._folders = self._folders, set()
         try:
             await self.hub.reread_folders(folders)
