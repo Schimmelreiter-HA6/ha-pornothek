@@ -75,16 +75,20 @@ async def _hub(hass: HomeAssistant) -> Hub:
 
             @callback
             def _scan(_now=None) -> None:
-                if _now is not None and hub.scan_can_wait():
+                # Also after a start: Home Assistant may start several times a day, and a
+                # full read keeps all drives busy for a quarter of an hour.
+                if hub.scan_can_wait():
                     return
                 # A background task: reading the share takes a while and must
                 # not hold up the end of Home Assistant's start.
                 hass.async_create_background_task(hub.scan_collection(), f"{DOMAIN}_scan")
 
             hass.async_create_background_task(hub.mediawizz.async_start(), f"{DOMAIN}_mediawizz")
-            # The collection is read a while after start and then once a day.
+            # The collection is read a while after start and then once a day, unless
+            # MediaWizz reports what changes. Both get the callback itself: wrapped in
+            # a lambda it would run in a worker thread, where no task can be started.
             hub.unsubs = [
-                async_call_later(hass, timedelta(minutes=3), lambda _now: _scan()),
+                async_call_later(hass, timedelta(minutes=3), _scan),
                 async_track_time_interval(hass, _scan, timedelta(hours=LOCAL_SCAN_HOURS)),
             ]
     return hub

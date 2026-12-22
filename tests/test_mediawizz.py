@@ -75,12 +75,13 @@ async def test_new_and_gone_films(hub, films) -> None:
 
 
 async def test_full_read_can_wait(hub) -> None:
-    from datetime import datetime, timedelta as delta
+    from datetime import datetime
+    from datetime import timedelta as delta
 
     assert not hub.scan_can_wait()  # nobody reports changes
     hub.mediawizz.online.add("pc")
     assert hub.scan_can_wait()
-    hub.store.local_scanned = (datetime.now() - delta(days=8)).isoformat(timespec="seconds")
+    hub.store.local_scanned = (datetime.now() - delta(days=8)).isoformat(timespec="seconds")  # noqa: DTZ005 - stored as local time
     assert not hub.scan_can_wait()
     hub.store.local_scanned = None
     assert not hub.scan_can_wait()
@@ -174,3 +175,47 @@ async def test_rebuilds_are_shared(hass: HomeAssistant, hub) -> None:
     with patch.object(hub.store, "rebuild_index", slow):
         await asyncio.gather(*(hub.rebuild() for _ in range(6)))
     assert len(calls) == 2  # the one running and one for all that came meanwhile
+
+
+async def test_scan_after_start(hass: HomeAssistant, tmp_path) -> None:
+    """Three minutes after the start the collection is read, in the event loop,
+    unless MediaWizz reports the changes and the last full read is recent."""
+    import threading
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from custom_components.pornothek import _hub
+
+    in_loop: list[bool] = []
+
+    async def scan(self) -> int:
+        # Started from a worker thread, the task would run there or not at all.
+        in_loop.append(threading.current_thread() is threading.main_thread())
+        return 0
+
+    def local(days: int) -> str:
+        return (dt_util.now().replace(tzinfo=None) - timedelta(days=days)).isoformat(timespec="seconds")
+
+    hass.config.config_dir = str(tmp_path)
+    with patch("custom_components.pornothek.coordinator.Hub.scan_collection", scan):
+        hub = await _hub(hass)
+        try:
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=4))
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert in_loop == [True]
+
+            hub.mediawizz.online.add("pc")
+            hub.store.local_scanned = local(0)
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=25))
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert in_loop == [True]  # MediaWizz keeps the list up to date
+
+            hub.store.local_scanned = local(8)
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=50))
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert in_loop == [True, True]
+        finally:
+            await hub.async_stop()
