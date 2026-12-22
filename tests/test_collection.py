@@ -310,7 +310,9 @@ files:
     bitrate_kbit: 2000
   check:
     time: "2026-12-22T13:00:00Z"
-    errors: 2
+    result: "damaged"
+    errors: 200
+    spots: 7
     messages:
     - "error: \\"bad\\" block"
 - name: "GUT.avi"
@@ -324,6 +326,10 @@ files:
     bitrate_kbit: 1800
   audio:
   - codec: "mp3"
+  check:
+    result: "minor"
+    errors: 3
+    spots: 1
 - name: "Leer.avi"
   size: 40
   measured: "2026-12-22T12:00:00Z"
@@ -335,10 +341,18 @@ files:
     film = col.scan(tmp_path)[0]
     vids = {v["file"]: v for v in film["videos"]}
     assert col._rate_video(vids["Gut.avi"])[0] == col.GOOD
-    assert vids["Gut.avi"]["kbps"] == 1800 and vids["Gut.avi"]["audio"] == ["mp3"] and not vids["Gut.avi"]["decoded"]
-    assert col._rate_video(vids["Defekt.avi"]) == (col.BROKEN, "2 Dekodierfehler")
+    assert vids["Gut.avi"]["kbps"] == 1800 and vids["Gut.avi"]["audio"] == ["mp3"] and vids["Gut.avi"]["decoded"]
+    assert col._rate_video(vids["Defekt.avi"]) == (col.BROKEN, "Fehler an 7 Stellen")
     assert vids["Defekt.avi"]["decode_sample"] == ['error: "bad" block']
     assert col._rate_video(vids["Leer.avi"])[0] == col.BROKEN
     assert vids["Neu.avi"]["codec"] == "h264"  # changed since: the older file still fits
     (folder / col.FOLDER_FILE).write_text("version: [", encoding="utf-8")
     assert not {v["file"]: v for v in col.scan(tmp_path)[0]["videos"]}["Gut.avi"]["checked"]
+
+
+def test_mediawizz_verdicts():
+    base = {"checked": True, "probe_ok": True, "codec": "h264", "kbps": 5000}
+    assert col._rate_video({**base, "play_state": "ok"})[0] == col.GOOD
+    assert col._rate_video({**base, "play_state": "unplayable"}) == (col.BROKEN, "nicht abspielbar")
+    assert col._rate_video({**base, "play_state": "damaged", "ends_early": True, "decode_errors": 1})[1] == "endet vorzeitig"
+    assert col._rate_video({**base, "corrupt": True})[0] == col.BROKEN

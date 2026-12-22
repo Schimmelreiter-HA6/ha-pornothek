@@ -17,7 +17,7 @@
     "beautifulsoup4>=4.12",
     "pypdfium2>=4.30"
   ],
-  "version": "0.8.0",
+  "version": "0.8.1",
   "after_dependencies": [
     "frontend"
   ]

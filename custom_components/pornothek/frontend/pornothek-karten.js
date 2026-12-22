@@ -1,5 +1,5 @@
 /* pornothek-karten – cover cards for wishlists, orders and bought titles. */
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const SHOP_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", "openerotik.com": "OpenErotik.com", "openerotik.de": "OpenErotik.de", dorcelvision: "Dorcel Vision" };
 const SITE_NAMES = { xjuggler: "xjuggler", jeedoo: "jeedoo", openerotik: "OpenErotik", dorcel: "Dorcel Vision" };
 const STATUS_LABEL = { wunschliste: "Wunschliste", warenkorb: "Warenkorb", bestellt: "Bestellt", gekauft: "Gekauft", doppelt: "Doppelt", lokal: "Lokal" };

@@ -262,9 +262,15 @@ def _from_report(out: dict[str, Any], rec: dict[str, Any]) -> dict[str, Any]:
         audio=[a.get("codec") for a in rec.get("audio") or [] if a.get("codec")],
         decoded=bool(check),
     )
+    if rec.get("crc_problem") == "corrupt":
+        out["corrupt"] = True
     if check:
+        # MediaWizz weighs the errors: a few short faults ("minor") leave a film watchable.
+        broken = check.get("result") in ("damaged", "unplayable")
         out.update(
-            decode_errors=int(check.get("errors") or 0),
+            play_state=check.get("result"),
+            ends_early=bool(check.get("ends_early")),
+            decode_errors=max(1, int(check.get("spots") or 0)) if broken else 0,
             decode_sample=[str(e)[:200] for e in (check.get("messages") or [])[:5]],
         )
     return out
@@ -510,6 +516,12 @@ def _rate_video(v: dict[str, Any]) -> tuple[str, str]:
         return UNKNOWN, "noch nicht geprüft"
     if not v.get("probe_ok"):
         return BROKEN, "nicht lesbar" + (f": {v['probe_error']}" if v.get("probe_error") else "")
+    if v.get("corrupt"):
+        return BROKEN, "Inhalt hat sich von selbst verändert"
+    if v.get("play_state") == "unplayable":
+        return BROKEN, "nicht abspielbar"
+    if v.get("play_state") == "damaged":
+        return BROKEN, "endet vorzeitig" if v.get("ends_early") else f"Fehler an {v['decode_errors']} Stellen"
     if v.get("decode_errors"):
         return BROKEN, f"{v['decode_errors']} Dekodierfehler"
     if not v.get("codec"):
