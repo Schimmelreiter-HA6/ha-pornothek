@@ -45,15 +45,45 @@ async def test_reread_only_what_changed(hub, films) -> None:
     assert await hub.reread_folders({"Drama/Filme/Alpha"}) == 0
     (films / "Drama/Filme/Alpha/a.avi").write_bytes(b"x" * 5000)
     (films / "Drama/Filme/Beta (Split Scenes)/CD2/b2.avi").write_bytes(b"x" * 6000)
-    (films / "Drama/Filme/New").mkdir()
-    (films / "Drama/Filme/New/n.avi").write_bytes(b"x")
-    # A part of a film leads to the film; unknown, foreign and climbing paths to nothing.
-    assert await hub.reread_folders({"Drama/Filme/Beta (Split Scenes)/CD2", "Drama/Filme/New", "Drama", "../x"}) == 1
+    # A part of a film leads to the film; whole genres and climbing paths are not read.
+    assert await hub.reread_folders({"Drama/Filme/Beta (Split Scenes)/CD2", "Drama", "../x", "Zoophilia/Filme/Z"}) == 1
     assert await hub.reread_folders({"drama/filme/ALPHA"}) == 1
     assert len(hub.store.local) == 2
+
+
+async def test_new_and_gone_films(hub, films) -> None:
+    import shutil
+
+    (films / "Drama/Filme/New").mkdir()
+    (films / "Drama/Filme/New/n.avi").write_bytes(b"x")
+    (films / "Zoophilia/Filme/Z").mkdir(parents=True)
+    (films / "Zoophilia/Filme/Z/z.avi").write_bytes(b"x")
+    assert await hub.reread_folders({"Drama/Filme/New", "Zoophilia/Filme/Z", "Drama/Filme/Nothing"}) == 1
+    assert sorted(f["folder"] for f in hub.store.local) == ["Alpha", "Beta (Split Scenes)", "New"]
+    # Renamed: the old name goes, the new one comes; MediaWizz reports both.
+    (films / "Drama/Filme/New").rename(films / "Drama/Filme/Newer")
+    shutil.rmtree(films / "Drama/Filme/Beta (Split Scenes)")
+    assert await hub.reread_folders({"Drama/Filme/New", "Drama/Filme/Newer", "Drama/Filme/Beta (Split Scenes)/CD1"}) == 3
+    assert sorted(f["folder"] for f in hub.store.local) == ["Alpha", "Newer"]
     again = await hub.run(Store, hub.store.base)
     assert again.local_by_id == hub.store.local_by_id
     await hub.run(again.close)
+    # The share drops out: nothing is forgotten.
+    hub.local_root = films / "missing"
+    assert await hub.reread_folders({"Drama/Filme/Alpha"}) == 0
+    assert len(hub.store.local) == 2
+
+
+async def test_full_read_can_wait(hub) -> None:
+    from datetime import datetime, timedelta as delta
+
+    assert not hub.scan_can_wait()  # nobody reports changes
+    hub.mediawizz.online.add("pc")
+    assert hub.scan_can_wait()
+    hub.store.local_scanned = (datetime.now() - delta(days=8)).isoformat(timespec="seconds")
+    assert not hub.scan_can_wait()
+    hub.store.local_scanned = None
+    assert not hub.scan_can_wait()
 
 
 async def test_without_mqtt(hass: HomeAssistant, hub) -> None:

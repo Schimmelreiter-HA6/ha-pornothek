@@ -103,8 +103,9 @@ Genre-Ordner `Zoophilia` und die Versionsordner `$SBV$` von SyncBack Pro werden 
 Die Sammlung wird drei Minuten nach dem Start und dann einmal täglich eingelesen, auf Wunsch sofort
 mit der Aktion `pornothek.scan_collection`.
 
-Ist in MediaWizz die Verbindung über MQTT eingerichtet und in Home Assistant die MQTT-Integration, liest die
-Integration jeden Ordner binnen einer Minute neu ein, sobald MediaWizz dort ein Ergebnis ablegt. Administratoren
+Ist in MediaWizz die Verbindung über MQTT eingerichtet und in Home Assistant die MQTT-Integration, meldet MediaWizz
+jeden Ordner, der neu ist, sich ändert, umbenannt wird oder verschwindet. Die Integration liest dann nur diese Ordner
+(nach einer Minute, bei laufenden Meldungen höchstens alle zehn Minuten), und die ganze Sammlung nur noch einmal pro Woche statt täglich. Administratoren
 haben dann im Detaildialog den Knopf „Fehlerprüfung“: MediaWizz nimmt sich diesen Film als Nächstes vor. Beides
 setzt voraus, dass der überwachte Ordner in MediaWizz derselbe ist wie die eingebundene Sammlung und das erste
 Topic-Stück `mediawizz` heißt.

@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import threading
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -153,23 +154,26 @@ class Store:
             self.local_by_id = {f["id"]: f for f in films}
             self._rated = None
 
-    def update_local(self, films: list[dict[str, Any]]) -> int:
-        """Replace single entries that are already known. Returns how many changed."""
+    def update_local(self, films: list[dict[str, Any]], gone: Iterable[str] = ()) -> int:
+        """Put single entries in place of their old state, add new ones and
+        remove those in `gone`. Returns how many entries changed."""
         films = json.loads(json.dumps(films))  # as they come back from the database
         with self._lock:
-            new = {f["id"]: f for f in films
-                   if f["id"] in self.local_by_id and self.local_by_id[f["id"]] != f}
-            if not new:
+            new = {f["id"]: f for f in films if self.local_by_id.get(f["id"]) != f}
+            away = {fid for fid in gone if fid in self.local_by_id and fid not in new}
+            if not new and not away:
                 return 0
             with self._db:
                 self._db.executemany(
-                    "UPDATE local_films SET data=? WHERE id=?",
-                    [(json.dumps(f, ensure_ascii=False), fid) for fid, f in new.items()],
+                    "INSERT OR REPLACE INTO local_films VALUES (?, ?)",
+                    [(fid, json.dumps(f, ensure_ascii=False)) for fid, f in new.items()],
                 )
-            self.local = [new.get(f["id"], f) for f in self.local]
+                self._db.executemany("DELETE FROM local_films WHERE id=?", [(fid,) for fid in away])
+            added = [f for fid, f in new.items() if fid not in self.local_by_id]
+            self.local = [new.get(f["id"], f) for f in self.local if f["id"] not in away] + added
             self.local_by_id = {f["id"]: f for f in self.local}
             self._rated = None
-            return len(new)
+            return len(new) + len(away)
 
     def set_override(self, fid: str, value: str | None) -> bool:
         film = self.local_by_id.get(fid)

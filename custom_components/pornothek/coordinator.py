@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from . import collection, parsers
 from .client import AuthError, SiteClient, SiteError
-from .dorcel import DorcelClient
 from .const import (
     CATALOG_DC,
     CATALOG_OE,
@@ -32,6 +31,7 @@ from .const import (
     IMAGE_PAUSE,
     LOCAL_EXCLUDE,
     LOCAL_ROOT,
+    LOCAL_SCAN_DAYS_WATCHED,
     MIN_IMAGE_BYTES,
     REQUEST_PAUSE,
     SITE_JEEDOO,
@@ -39,11 +39,28 @@ from .const import (
     SITES,
     VOD_IMG,
 )
+from .dorcel import DorcelClient
 from .mediawizz import MediaWizz
 from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
 MAX_IMAGES = 8
+
+
+def _find_folder(root: Path, relative: str) -> Path | None:
+    """The folder below root, whatever the case of its name was when reported."""
+    here = root
+    for part in relative.split("/"):
+        step = here / part
+        if not step.is_dir():
+            try:
+                step = next((e for e in here.iterdir() if e.name.casefold() == part.casefold() and e.is_dir()), None)
+            except OSError:
+                return None
+            if step is None:
+                return None
+        here = step
+    return here
 
 
 class Hub:
@@ -60,6 +77,17 @@ class Hub:
         self.mediawizz = MediaWizz(hass, self)
         self._rebuilding = asyncio.Lock()
         self._rebuild_wanted = False
+
+    def scan_can_wait(self) -> bool:
+        """True while MediaWizz reports what changes and the last full read is recent."""
+        last = self.store.local_scanned
+        if not self.mediawizz.online or not last:
+            return False
+        try:
+            age = datetime.now() - datetime.fromisoformat(last)  # noqa: DTZ005 - stored as local time
+        except ValueError:
+            return False
+        return age < timedelta(days=LOCAL_SCAN_DAYS_WATCHED)
 
     async def scan_collection(self) -> int | None:
         """Read the film collection; None when the share is not mounted."""
@@ -99,27 +127,42 @@ class Hub:
         return changed
 
     def _reread(self, folders: set[str]) -> int:
-        """Only entries that are known; a new film comes in with the daily scan."""
-        by_path: dict[str, dict[str, Any]] = {}
-        for f in self.store.local:
-            if f.get("dir", f["path"]) == f["path"]:
-                by_path[f["path"].casefold()] = f
-        wanted: dict[str, str] = {}
+        """Bring the entries of these folders up to date: changed results, new
+        films, and films that are gone. Returns how many entries changed."""
+        root = self.local_root
+        if not root.is_dir():
+            return 0  # the share dropped out: nothing is known, so nothing is removed
+        skip = {e.casefold() for e in LOCAL_EXCLUDE}
+        starts: dict[str, str] = {}
         for folder in folders:
-            parts = folder.split("/")
-            if ".." in parts:
+            parts = [p for p in folder.split("/") if p]
+            if not parts or ".." in parts or parts[0].casefold() in skip:
                 continue
-            for n in range(len(parts), 0, -1):
-                film = by_path.get("/".join(parts[:n]).casefold())
-                # A folder above counts only when it is a film in several parts.
-                if film and (n == len(parts) or any("/" in v["file"] for v in film.get("videos", []))):
-                    wanted[film["id"]] = film["path"]
-                    break
-        fresh = []
-        for fid, path in wanted.items():
-            fresh += [e for e in collection.scan(self.local_root, LOCAL_EXCLUDE, self.local_root / path)
-                      if e["id"] == fid]
-        return self.store.update_local(fresh)
+            # A film in several parts is read from its own folder down.
+            split = next((n for n, p in enumerate(parts) if collection.SPLIT_RE.search(p)), None)
+            if split is not None:
+                parts = parts[:split + 1]
+            elif parts[-1].casefold() in collection.DISC_DIRS and len(parts) > 1:
+                parts = parts[:-1]
+            if len(parts) > 1 or split is not None:
+                starts["/".join(parts).casefold()] = "/".join(parts)
+        # A folder inside another one that is read anyway needs no reading of its own.
+        keys = sorted(starts)
+        tops = [k for n, k in enumerate(keys) if not any(k.startswith(o + "/") for o in keys[:n])]
+        fresh: list[dict[str, Any]] = []
+        gone: set[str] = set()
+        for key in tops:
+            start = _find_folder(root, starts[key])
+            found = collection.scan(root, LOCAL_EXCLUDE, start) if start else []
+            if not found and not root.is_dir():
+                return 0
+            fresh += found
+            ids = {f["id"] for f in found}
+            for film in self.store.local:
+                path = film.get("dir", film["path"]).casefold()
+                if (path == key or path.startswith(key + "/")) and film["id"] not in ids:
+                    gone.add(film["id"])
+        return self.store.update_local(fresh, gone)
 
     async def search(self, query: str) -> list[dict[str, Any]]:
         """Search all shops at once; a shop that fails is left out.
