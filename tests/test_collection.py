@@ -290,3 +290,55 @@ def test_leading_zeros_do_not_count():
     assert col.matches(col.tokens("110% Natural 09"), col.shop_variants("110% Natural 9"), set())
     assert col.matches(col.tokens("Flesh Film 008"), col.shop_variants("Flesh Film No. 8"), set())
     assert not col.matches(col.tokens("Flesh Film 08"), col.shop_variants("Flesh Film No. 80"), set())
+
+
+def test_mediawizz_folder_file(tmp_path):
+    folder = tmp_path / "Genre" / "Filme" / "Ein Film"
+    folder.mkdir(parents=True)
+    for name, size in (("Gut.avi", 10), ("Defekt.avi", 20), ("Neu.avi", 30), ("Leer.avi", 40)):
+        (folder / name).write_bytes(b"x" * size)
+    (folder / ("Neu.avi" + col.SIDECAR)).write_text(json.dumps(
+        {"schema": 1, "size": 30, "probe": _probe("h264", 1500), "decode": None}), encoding="utf-8")
+    (folder / col.FOLDER_FILE).write_text("""# Written by MediaWizz
+version: 1
+files:
+- name: "Defekt.avi"
+  size: 20
+  measured: "2026-12-22T12:00:00Z"
+  video:
+    codec: "h264"
+    bitrate_kbit: 2000
+  check:
+    time: "2026-12-22T13:00:00Z"
+    errors: 2
+    messages:
+    - "error: \\"bad\\" block"
+- name: "GUT.avi"
+  size: 10
+  measured: "2026-12-22T12:00:00Z"
+  duration: 60.5
+  video:
+    codec: "mpeg4"
+    width: 640
+    height: 480
+    bitrate_kbit: 1800
+  audio:
+  - codec: "mp3"
+- name: "Leer.avi"
+  size: 40
+  measured: "2026-12-22T12:00:00Z"
+  error: "not a known media format"
+- name: "Neu.avi"
+  size: 29
+  measured: "2026-12-22T12:00:00Z"
+""", encoding="utf-8")
+    film = col.scan(tmp_path)[0]
+    vids = {v["file"]: v for v in film["videos"]}
+    assert col._rate_video(vids["Gut.avi"])[0] == col.GOOD
+    assert vids["Gut.avi"]["kbps"] == 1800 and vids["Gut.avi"]["audio"] == ["mp3"] and not vids["Gut.avi"]["decoded"]
+    assert col._rate_video(vids["Defekt.avi"]) == (col.BROKEN, "2 Dekodierfehler")
+    assert vids["Defekt.avi"]["decode_sample"] == ['error: "bad" block']
+    assert col._rate_video(vids["Leer.avi"])[0] == col.BROKEN
+    assert vids["Neu.avi"]["codec"] == "h264"  # changed since: the older file still fits
+    (folder / col.FOLDER_FILE).write_text("version: [", encoding="utf-8")
+    assert not {v["file"]: v for v in col.scan(tmp_path)[0]["videos"]}["Gut.avi"]["checked"]

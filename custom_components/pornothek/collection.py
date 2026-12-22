@@ -2,12 +2,14 @@
 
 The collection lies on a share mounted into Home Assistant (read only is
 enough). Every folder that holds a video file directly is one film; folders
-called "Clips" or "Bilder" are skipped. A check script on the file server
-writes "<video>.pornothek.json" next to each video with header data (ffprobe)
-and, once fully decoded, the errors ffmpeg reported. This module only reads.
+called "Clips" or "Bilder" are skipped. MediaWizz on the file server writes a
+hidden ".movie.yaml" per folder with the technical data of its videos and, once
+fully decoded, the errors found. Files of the older check script
+("<video>.pornothek.json") still count where MediaWizz has nothing yet. This
+module only reads.
 
 Quality is rated per film:
-  defekt     ffprobe could not read a file or ffmpeg reported decode errors
+  defekt     a file could not be read or had decode errors
   schwach    folder marked (LQ)/(TV-Rip) or the video bitrate is below the
              limit for its codec (bitrate matters more than resolution: an
              analogue master shows its grain as detail)
@@ -28,6 +30,8 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from .client import norm
 
@@ -93,7 +97,11 @@ def kind_of(parts: tuple[str, ...]) -> str:
         if low & names:
             return kind
     return KIND_FILM
-SIDECAR = ".pornothek.json"
+FOLDER_FILE = ".movie.yaml"  # MediaWizz, one per folder
+SIDECAR = ".pornothek.json"  # the older check script, one per video
+
+# The C loader reads a large clip folder about ten times as fast.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 GOOD = "gut"
 WEAK = "schwach"
@@ -222,8 +230,56 @@ def _read_sidecar(path: Path, size: int) -> dict[str, Any] | None:
     return rec
 
 
-def _video(entry: os.DirEntry, has_sidecar: bool) -> dict[str, Any]:
+def _read_folder_file(folder: Path, names: set[str]) -> dict[str, dict[str, Any]]:
+    """Reports of MediaWizz by file name (case-folded)."""
+    if FOLDER_FILE not in names:
+        return {}
+    try:
+        text = (folder / FOLDER_FILE).read_text(encoding="utf-8-sig")
+        data = yaml.load(text, Loader=_LOADER)  # noqa: S506 - a safe loader
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return {}
+    return {str(f["name"]).casefold(): f for f in data.get("files") or []
+            if isinstance(f, dict) and f.get("name") and f.get("measured")}
+
+
+def _from_report(out: dict[str, Any], rec: dict[str, Any]) -> dict[str, Any]:
+    video = rec.get("video") or {}
+    check = rec.get("check")
+    out.update(
+        checked=True,
+        probe_ok=not rec.get("error"),
+        probe_error=str(rec.get("error") or "")[:300] or None,
+        container=rec.get("container"),
+        duration=rec.get("duration"),
+        codec=video.get("codec"),
+        width=video.get("width"),
+        height=video.get("height"),
+        fps=video.get("fps"),
+        kbps=video.get("bitrate_kbit"),
+        audio=[a.get("codec") for a in rec.get("audio") or [] if a.get("codec")],
+        decoded=bool(check),
+    )
+    if check:
+        out.update(
+            decode_errors=int(check.get("errors") or 0),
+            decode_sample=[str(e)[:200] for e in (check.get("messages") or [])[:5]],
+        )
+    return out
+
+
+def _video(entry: os.DirEntry, has_sidecar: bool,
+           reports: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     st = entry.stat()
+    report = (reports or {}).get(entry.name.casefold())
+    if report and report.get("size") == st.st_size:
+        return _from_report({
+            "file": entry.name,
+            "size": st.st_size,
+            "upscaled": bool(_UPSCALE_RE.search(Path(entry.name).stem)),
+        }, report)
     rec = _read_sidecar(Path(entry.path + SIDECAR), st.st_size) if has_sidecar else None
     stem = Path(entry.name).stem
     out: dict[str, Any] = {
@@ -324,9 +380,10 @@ def scan(root: Path, exclude: Iterable[str] = ()) -> list[dict[str, Any]]:
         }
         if videos and kind in (KIND_FILM, KIND_CLIP):
             vids = []
+            reports = _read_folder_file(folder, names)
             for v in sorted(videos, key=lambda e: e.name.casefold()):
                 try:
-                    vids.append(_video(v, v.name + SIDECAR in names))
+                    vids.append(_video(v, v.name + SIDECAR in names, reports))
                 except OSError:
                     continue
             if kind == KIND_FILM and (not film_place(rel.parts)
@@ -356,10 +413,12 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
                 subdirs: list, disc: bool = False) -> dict[str, Any] | None:
     """All scenes below a split-scenes folder as one film; likewise the
     streams of a DVD or Blu-ray copied with its VIDEO_TS/BDMV folder."""
-    found: list[tuple[str, os.DirEntry, bool]] = []
+    found: list[tuple[str, os.DirEntry, bool, dict]] = []
     pics = list(images)
-    for v in videos:
-        found.append((v.name, v, False))
+    if videos:
+        top = {e.name for e in os.scandir(folder)}
+        reports = _read_folder_file(folder, top)
+        found += [(v.name, v, v.name + SIDECAR in top, reports) for v in videos]
     todo = [Path(d.path) for d in subdirs if d.name.casefold() not in IGNORED_DIRS]
     while todo:
         d = todo.pop()
@@ -368,6 +427,7 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
         except OSError:
             continue
         names = {e.name for e in entries}
+        reports = _read_folder_file(d, names)
         for e in entries:
             try:
                 if e.is_dir():
@@ -379,16 +439,15 @@ def _split_film(folder: Path, rel: Path, videos: list, images: list[str],
             ext = os.path.splitext(e.name)[1].casefold()
             sub = Path(e.path).relative_to(folder).as_posix()
             if ext in VIDEO_EXT:
-                found.append((sub, e, e.name + SIDECAR in names))
+                found.append((sub, e, e.name + SIDECAR in names, reports))
             elif ext in IMAGE_EXT:
                 pics.append(sub)
     if not found:
         return None
-    top = {e.name for e in os.scandir(folder)} if videos else set()
     vids = []
-    for sub, e, has in sorted(found, key=lambda x: x[0].casefold()):
+    for sub, e, has, reports in sorted(found, key=lambda x: x[0].casefold()):
         try:
-            v = _video(e, has or (e.name + SIDECAR in top))
+            v = _video(e, has, reports)
         except OSError:
             continue
         v["file"] = sub

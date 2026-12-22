@@ -103,9 +103,10 @@ Genre-Ordner `Zoophilia` und die Versionsordner `$SBV$` von SyncBack Pro werden 
 Die Sammlung wird drei Minuten nach dem Start und dann einmal täglich eingelesen, auf Wunsch sofort
 mit der Aktion `pornothek.scan_collection`.
 
-Für die Bewertung legt das Skript [`tools/Pornothek-Pruefung.ps1`](tools/Pornothek-Pruefung.ps1) auf dem Dateiserver neben jede Videodatei
-eine `<Datei>.pornothek.json` mit den Kopfdaten (ffprobe) und, nach der vollständigen Prüfung
-(`ffmpeg -v error -f null -`), den Dekodierfehlern. Wird ein Film ersetzt, verschwindet seine Auswertung mit ihm.
+Für die Bewertung vermisst [MediaWizz](https://github.com/Schimmelreiter/mediawizz) auf dem Dateiserver die Videos und legt
+in jeden Ordner eine versteckte `.movie.yaml` mit den technischen Daten und, nach der vollständigen Prüfung, den
+Dekodierfehlern. Wo sie noch fehlt oder nicht zur Datei passt, zählt die `<Datei>.pornothek.json` des älteren Skripts
+[`tools/Pornothek-Pruefung.ps1`](tools/Pornothek-Pruefung.ps1).
 
 | Bewertung | Bedeutung |
 |---|---|
